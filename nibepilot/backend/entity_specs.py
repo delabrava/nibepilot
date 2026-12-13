@@ -138,11 +138,13 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         verified_registers={"f_series": ("40004",), "s_series": ("30002",)},
     ),
     "supply_temp_s1": _temp_spec(
-        verified_registers={"f_series": ("40008",), "s_series": ("30006",)},
+        # 40047 = BT61 on Nibe F750, where it is the real supply line (BT2/40008 is wrong there).
+        verified_registers={"f_series": ("40008", "40047"), "s_series": ("30006",)},
     ),
     "return_temp": _temp_spec(
         exclude_pattern=_RETURN_TEMP_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("40012",), "s_series": ("30008",)},
+        # 40048 = BT62 on Nibe F750, where it is the real return line (BT3/40012 is wrong there).
+        verified_registers={"f_series": ("40012", "40048"), "s_series": ("30008",)},
     ),
     "calc_supply_s1": _temp_spec(verified_registers={"f_series": ("43009",), "s_series": ("31018",)}),
     "supply_temp_s2": _temp_spec(verified_registers={"f_series": ("40007",)}),
@@ -1334,8 +1336,9 @@ NEVER_WRITTEN_KEYS: FrozenSet[str] = frozenset({
 
 _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "outdoor_temp": ("40004",),
-    "supply_temp_s1": ("40008",),
-    "return_temp": ("40012",),
+    # 40047/40048 (BT61/BT62) are the real supply/return lines on Nibe F750.
+    "supply_temp_s1": ("40008", "40047"),
+    "return_temp": ("40012", "40048"),
     "calc_supply_s1": ("43009",),
     "supply_temp_s2": ("40007",),
     "calc_supply_s2": ("43008",),
