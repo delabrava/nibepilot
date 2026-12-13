@@ -199,6 +199,7 @@ class TelemetryMixin:
             "hot_gas_temp",
             "suction_gas_temp",
             "condenser_out_temp",
+            "defrosting_time",
         ]
         alias_out = {
             "co2_sensor": "co2_ppm",

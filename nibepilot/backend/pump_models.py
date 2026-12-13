@@ -434,6 +434,7 @@ _NIBEGW_HINTS: Dict[str, str] = {
     "hot_gas_temp": "40018 BT14",
     "suction_gas_temp": "40022 BT17",
     "condenser_out_temp": "40017 BT12",
+    "defrosting_time": "43066",
     "hotwater_demand_mode": "47041",
     "hotwater_temp_lux": "48132",
     "hotwater_period": "47134",

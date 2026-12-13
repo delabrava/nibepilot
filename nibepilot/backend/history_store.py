@@ -47,6 +47,10 @@ def _is_row_running(row: sqlite3.Row) -> Tuple[bool, bool]:
     return is_running, is_hw_prio
 
 
+# A defrost read again is the same one when its start (now minus the
+# counter) moved less than this; HA and NibeGW update with some delay.
+_DEFROST_SAME_START_TOL_SEC = 300.0
+
 def _safe_avg(vals: List[float], digits: int = 1) -> Optional[float]:
     return round(sum(vals) / len(vals), digits) if vals else None
 
@@ -174,6 +178,13 @@ class HistoryStore:
                     hw_hours_min REAL, hw_hours_max REAL,
                     hot_gas_max REAL
                 );
+                CREATE TABLE IF NOT EXISTS defrost_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    start_ts REAL NOT NULL,
+                    duration_s REAL NOT NULL,
+                    ended INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_defrost_start ON defrost_log(start_ts DESC);
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(telemetry)").fetchall()}
@@ -726,6 +737,60 @@ class HistoryStore:
                     "UPDATE compressor_daily SET hot_gas_max = MAX(COALESCE(hot_gas_max, ?), ?) WHERE day = ?",
                     (hot, hot, day),
                 )
+
+    def track_defrost(self, tel: Dict[str, Any], now: Optional[float] = None) -> Dict[str, Optional[float]]:
+        """Log defrosts from 43066 "Defrosting time" (F730/F750, seconds
+        while a defrost runs, 0 otherwise) and return the last finished one.
+
+        A defrost starts at now minus the counter. Its length is the last
+        value above 0 that was read, so it can be up to one poll short.
+        The ongoing defrost is kept in the database (ended = 0), so a
+        restart during or after a defrost still closes it correctly. An
+        unknown value (unmapped, unavailable) changes nothing.
+        """
+        now = time.time() if now is None else float(now)
+        try:
+            secs: Optional[float] = float(tel.get("defrosting_time"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            secs = None
+        if secs is not None and secs != secs:
+            secs = None
+        with self._conn_ctx() as conn:
+            if secs is not None:
+                open_row = conn.execute(
+                    "SELECT id, start_ts, duration_s FROM defrost_log WHERE ended = 0 ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                if secs > 0:
+                    same = (
+                        open_row is not None
+                        and secs >= float(open_row["duration_s"])
+                        and abs((now - secs) - float(open_row["start_ts"])) <= _DEFROST_SAME_START_TOL_SEC
+                    )
+                    if same:
+                        conn.execute("UPDATE defrost_log SET duration_s = ? WHERE id = ?", (secs, open_row["id"]))
+                    else:
+                        # The counter went back, or started at another time
+                        # (e.g. NibePilot was off when it ended): a new defrost.
+                        if open_row is not None:
+                            conn.execute("UPDATE defrost_log SET ended = 1 WHERE id = ?", (open_row["id"],))
+                        conn.execute(
+                            "INSERT INTO defrost_log (start_ts, duration_s, ended) VALUES (?, ?, 0)",
+                            (now - secs, secs),
+                        )
+                        conn.execute(
+                            "DELETE FROM defrost_log WHERE id NOT IN (SELECT id FROM defrost_log ORDER BY id DESC LIMIT 500)"
+                        )
+                elif open_row is not None:
+                    conn.execute("UPDATE defrost_log SET ended = 1 WHERE id = ?", (open_row["id"],))
+            last = conn.execute(
+                "SELECT start_ts, duration_s FROM defrost_log WHERE ended = 1 ORDER BY start_ts DESC LIMIT 1"
+            ).fetchone()
+        if last is None:
+            return {"last_defrost_start_ts": None, "last_defrost_duration_s": None}
+        return {
+            "last_defrost_start_ts": float(last["start_ts"]),
+            "last_defrost_duration_s": float(last["duration_s"]),
+        }
 
     def compressor_days(self, days: int = 15) -> List[Dict[str, Any]]:
         """Per-day deltas of the compressor counters, oldest first. A day's

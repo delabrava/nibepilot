@@ -227,6 +227,11 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         Everything else with a non-zero number stays a real alarm.
         """
         defrost = self._optional_bool("defrosting", ent_map, by_id, unverified)
+        # F730/F750: 43066 "Defrosting time" counts seconds during a defrost
+        # and is 0 otherwise (read as a number by the telemetry loop).
+        defrost_s = tel.get("defrosting_time")
+        if isinstance(defrost_s, (int, float)):
+            defrost = bool(defrost) or defrost_s > 0
         class1 = self._optional_bool("alarm_class1", ent_map, by_id, unverified)
         tel["defrosting"] = defrost
         tel["alarm_class1"] = class1

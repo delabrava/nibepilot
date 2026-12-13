@@ -369,6 +369,11 @@ class NibePilotApp:
                     "Bortaläge avslutades automatiskt vid planerad hemkomsttid.",
                     "Away mode ended automatically at the scheduled return time.",
                 )
+            try:
+                # Last finished defrost (F730/F750 43066) for the flow diagram.
+                telemetry.update(self.history_store.track_defrost(telemetry))
+            except Exception:  # pragma: no cover - defrost log must never break the cycle
+                logger.exception("Defrost log failed")
             self.latest_telemetry = telemetry
             self.latest_evaluation = evaluation
             self._last_cycle_ts = time.time()

@@ -298,6 +298,9 @@ _NIBEGW_DISCOVERY_RULES: Dict[str, List[str]] = {
     "hot_gas_temp": [r"^sensor\..*(?<![0-9])(40018|44059)(?![0-9])"],
     "suction_gas_temp": [r"^sensor\..*(?<![0-9])(40022|44061)(?![0-9])"],
     "condenser_out_temp": [r"^sensor\..*(?<![0-9])(40017|44058)(?![0-9])"],
+    # 43066 "Defrosting time" (s) on F730/F750 (yozik04/nibe f730_f750.json).
+    # Register number only: on SMO 40 the same number is "Activate".
+    "defrosting_time": [r"^sensor\..*(?<![0-9])43066(?![0-9])"],
     "rmu40_sensor_s1": [r"^number\..*(10060|rmu.*s1|rmu.*1.*temp)"],
     "rmu40_sensor_s2": [r"^number\..*(10160|rmu.*s2|rmu.*2.*temp)"],
     "rmu40_sensor_s3": [r"^number\..*(10260|rmu.*s3|rmu.*3.*temp)"],
@@ -531,6 +534,7 @@ _SENSOR_ONLY_DISCOVERY_KEYS = {
     "brine_pump_speed",
     "heater_power",
     "priority_mode",
+    "defrosting_time",
     "house_power_sensor",
     "pump_power_sensor",
     "pump_power_sensor_2",

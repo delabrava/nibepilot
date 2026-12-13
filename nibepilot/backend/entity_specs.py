@@ -352,6 +352,21 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         exclude_pattern=r"time|tid|index|count|antal|allow|air.?flow|passive|eb10[1-8]|ep15|start|manuell|manual",
         verified_registers={"s_series": ("31820",)},
     ),
+    # 43066 "Defrosting time" on F730/F750 (NibeGW, yozik04/nibe
+    # f730_f750.json, unit s): counts seconds while a defrost runs, 0
+    # otherwise. Defrost is active when it is above 0. On SMO 40 the same
+    # number is "Activate" (0/1, no unit), so a seconds unit or defrost
+    # wording is required.
+    "defrosting_time": _spec(
+        access="read",
+        domains=("sensor",),
+        semantic_kind="defrosting_time",
+        forbidden_units=(NON_DM_UNITS - {"s", "sec"}) | DM_UNITS,
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES - {"duration"},
+        value_range=(0.0, 86400.0),
+        exclude_pattern=r"time.?to|tid.?till|until|kvar|remaining|interval|manuell|manual|activate|aktivera",
+        verified_registers={"f_series": ("43066",)},
+    ),
 
     # Writable control registers
     "curve_offset_s1": _spec(
@@ -813,6 +828,7 @@ OPTIONAL_ENTITY_KEYS: FrozenSet[str] = frozenset({
     "hotwater_temp_lux",
     "fan_speed_mode",
     "alarm_class1", "defrosting",  # v1.9.22, S-series / myUplink
+    "defrosting_time",             # F730/F750 43066, read only
     "pump_operating_mode",              # v1.9.22, F-series 47137, read only
     "compressor_starts_total", "compressor_hours_total", "compressor_hours_hw",  # v1.9.22 health
     "hot_gas_temp", "suction_gas_temp", "condenser_out_temp",
@@ -1090,6 +1106,10 @@ def validate_entity_candidate(
 
     if kind == "compressor_freq" and strict_semantic:
         return bool(dc == "frequency" or unit == "hz" or re.search(r"freq|frekvens|hz|43136|41778", text)), "lacks Hz metadata"
+
+    if kind == "defrosting_time":
+        if not (unit in ("s", "sec") or dc == "duration" or re.search(r"defrost|avfrost", text)):
+            return False, "lacks seconds unit or defrost wording"
 
     if kind == "room_guard":
         if "°" in unit or unit in TEMP_UNITS or dc == "temperature":
@@ -1393,6 +1413,7 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "hot_gas_temp": ("40018", "44059"),
     "suction_gas_temp": ("40022", "44061"),
     "condenser_out_temp": ("40017", "44058"),
+    "defrosting_time": ("43066",),
     "rmu40_sensor_s1": ("10060",),
     "rmu40_sensor_s2": ("10160",),
     "rmu40_sensor_s3": ("10260",),
