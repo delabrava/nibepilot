@@ -406,6 +406,23 @@ body {
   color: var(--amber);
 }
 
+.chip-defrost {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+[data-theme="light"] .chip-defrost {
+  color: #0369a1;
+}
+
+.chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Layout Grids & Cards */
 .grid-overview {
   display: grid;

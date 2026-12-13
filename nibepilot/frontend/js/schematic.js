@@ -170,6 +170,32 @@
     return buildRadiatorUnitSvg(796, 224, 0.96, isHeatingActive);
   }
 
+  // The defrost chip next to the valve badge: { text, active }. During a
+  // defrost it shows the elapsed time (43066, seconds) as m:ss; otherwise
+  // the start and length of the last finished defrost; text "" hides it.
+  NP.defrostBadge = function defrostBadge(tel, t, lang, nowMs) {
+    const num = (v) => (v === null || v === undefined || v === "" ? NaN : Number(v));
+    if (tel && tel.defrosting === true) {
+      const secs = num(tel.defrosting_time);
+      if (!Number.isFinite(secs) || secs <= 0) return { text: t("sch_defrost_active"), active: true };
+      const whole = Math.floor(secs);
+      const ss = String(whole % 60).padStart(2, "0");
+      return { text: `${t("sch_defrost_active")} · ${Math.floor(whole / 60)}:${ss}`, active: true };
+    }
+    const startTs = num(tel && tel.last_defrost_start_ts);
+    const durS = num(tel && tel.last_defrost_duration_s);
+    if (!Number.isFinite(startTs) || !Number.isFinite(durS)) return { text: "", active: false };
+    const loc = lang === "en" ? "en-GB" : "sv-SE";
+    const start = new Date(startTs * 1000);
+    const now = new Date(nowMs === undefined ? Date.now() : nowMs);
+    const hhmm = start.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit", hour12: false });
+    const when = start.toDateString() === now.toDateString()
+      ? hhmm
+      : `${start.toLocaleDateString(loc, { day: "numeric", month: "short" })} ${hhmm}`;
+    const mins = durS < 60 ? "< 1 min" : `${Math.round(durS / 60)} min`;
+    return { text: `${t("sch_defrost_last")} ${when} · ${mins}`, active: false };
+  };
+
   NP.renderSchematic = function renderSchematic() {
     const { state, t, fmt, hwModeName, escapeHtml } = NP;
     const tel = state.telemetry || {};
@@ -203,6 +229,16 @@
       : isHw
       ? t("sch_valve_hw")
       : t("sch_valve_heat");
+    // Defrost: tel.defrosting is true while the pump defrosts (S-series
+    // 31820, or F730/F750 43066 "Defrosting time" above 0 seconds). Else
+    // the last finished defrost (F730/F750), in a calm grey chip.
+    const defrostEl = document.getElementById("defrostBadge");
+    if (defrostEl) {
+      const badge = NP.defrostBadge(tel, t, state.lang);
+      defrostEl.textContent = badge.text;
+      defrostEl.classList.toggle("hidden", !badge.text);
+      defrostEl.classList.toggle("chip-defrost", badge.active);
+    }
     const typeLabel = ptype === "ground" ? t("opt_ground") : ptype === "exhaust" ? t("opt_exhaust") : t("opt_air_water");
     document.getElementById("schematicSubtitle").textContent = `${typeLabel} • VB ΔT: ${fmt(diag.vb_delta_t, 1, " K")}${
       ptype === "ground" && diag.kb_delta_t !== null
