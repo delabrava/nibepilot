@@ -478,6 +478,19 @@ _MYUPLINK_DISCOVERY_RULES: Dict[str, List[str]] = {
     "room_sensor_factor_s1": [r"room sensor factor(?!.*(?:s[2-8]|system\s*[2-8]))", r"rumsgivarfaktor(?!.*s[2-8])"],
 }
 
+# Model-specific discovery patterns, tried BEFORE the profile's normal
+# patterns and NOT subject to _DISCOVERY_EXCLUDE (which drops BT61/BT62
+# for supply_temp_s1). On a Nibe F750 the supply/return lines that matter
+# are 40047 (BT61) and 40048 (BT62), not 40008 (BT2) / 40012 (BT3).
+_MODEL_DISCOVERY_OVERRIDES: Dict[str, Dict[str, Dict[str, List[str]]]] = {
+    "f750": {
+        "nibegw": {
+            "supply_temp_s1": [r"(?<![0-9])40047(?![0-9])"],
+            "return_temp": [r"(?<![0-9])40048(?![0-9])"],
+        },
+    },
+}
+
 _DISCOVERY_RULES_BY_PROFILE: Dict[str, Dict[str, List[str]]] = {
     "nibegw": {**_NIBEGW_DISCOVERY_RULES, **_COMMON_HOUSE_DISCOVERY_RULES},
     "modbus_tcp": {**_MODBUS_TCP_DISCOVERY_RULES, **_COMMON_HOUSE_DISCOVERY_RULES},

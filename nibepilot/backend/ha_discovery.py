@@ -21,6 +21,7 @@ from backend.ha_common import (  # noqa: F401
     _COMMON_HOUSE_DISCOVERY_RULES,
     _DISCOVERY_EXCLUDE,
     _DISCOVERY_RULES_BY_PROFILE,
+    _MODEL_DISCOVERY_OVERRIDES,
     _SENSOR_ONLY_DISCOVERY_KEYS,
     _parse_float,
     logger,
@@ -270,6 +271,11 @@ class DiscoveryMixin:
         eff_gate["pump_series"] = effective_series
         eff_gate["climate_systems"] = cs_count
 
+        model_overrides = (
+            _MODEL_DISCOVERY_OVERRIDES.get(str((concrete_spec or {}).get("id") or ""), {})
+            .get(active_rule_profile_id, {})
+        )
+
         for key, patterns in active_rules.items():
             # Fields for functions that are not enabled are never mapped:
             # they are only mapped once the user enables the function.
@@ -283,8 +289,10 @@ class DiscoveryMixin:
                 continue
             sensor_only = key in _SENSOR_ONLY_DISCOVERY_KEYS
             excl = _DISCOVERY_EXCLUDE.get(key)
-            for pat in patterns:
+            override_pats = model_overrides.get(key, [])
+            for pat in [*override_pats, *patterns]:
                 regex = re.compile(pat, re.IGNORECASE)
+                is_override_pat = pat in override_pats
                 found = None
                 for e in ranked:
                     eid = e["entity_id"]
@@ -299,7 +307,7 @@ class DiscoveryMixin:
                             continue
                         if not is_nibe_entity(e) and not _alarm_reg_re.search(f"{eid} {fname}"):
                             continue
-                    if excl and (excl.search(eid) or excl.search(fname)):
+                    if excl and not is_override_pat and (excl.search(eid) or excl.search(fname)):
                         continue
                     ok_cand, _cand_reason = validate_entity_candidate(key, e, strict_semantic=True)
                     if not ok_cand:
