@@ -182,6 +182,9 @@
     const climSys = Number(prof.climate_systems || 1);
     const boreholes = Number(prof.boreholes || 1);
     const modelLabel = escapeHtml((prof.model_name || "NIBE").toUpperCase());
+    // Model-specific schematic text (e.g. "Fram (BT61)" on F750), else the default.
+    const schLabel = (key) =>
+      NP.getModelEntityLabel(key, prof.connection_type, prof.model_id, state.lang) || t(key);
 
     const cprHz = Number(tel.compressor_freq || 0);
     const isRunning = Boolean(tel.compressor_running) || cprHz > 5;
@@ -407,9 +410,9 @@
         <text x="618" y="186" fill="#fb923c" font-size="14.5" font-weight="700">${escapeHtml(emitterTitle)}</text>
 
         <!-- Left Text Column (x = 618..770) -->
-        <text x="618" y="216" fill="var(--sch-text-dim)" font-size="13.5">${escapeHtml(t("sch_supply"))}: <tspan fill="var(--sch-text)" font-weight="800" font-size="18">${escapeHtml(fmt(tel.supply_temp_s1, 1, " °C"))}</tspan></text>
+        <text x="618" y="216" fill="var(--sch-text-dim)" font-size="13.5">${escapeHtml(schLabel("sch_supply"))}: <tspan fill="var(--sch-text)" font-weight="800" font-size="18">${escapeHtml(fmt(tel.supply_temp_s1, 1, " °C"))}</tspan></text>
         <text x="618" y="244" fill="var(--sch-text-dim)" font-size="13.5">${escapeHtml(t("lbl_setpoint_short"))}: <tspan fill="var(--sch-text-mid)" font-weight="700" font-size="15.5">${escapeHtml(fmt(tel.calc_supply_s1, 1, " °C"))}</tspan></text>
-        <text x="618" y="272" fill="var(--sch-text-dim)" font-size="13.5">${escapeHtml(t("sch_return"))}: <tspan fill="var(--sch-accent-2)" font-weight="800" font-size="18">${escapeHtml(fmt(tel.return_temp, 1, " °C"))}</tspan></text>
+        <text x="618" y="272" fill="var(--sch-text-dim)" font-size="13.5">${escapeHtml(schLabel("sch_return"))}: <tspan fill="var(--sch-accent-2)" font-weight="800" font-size="18">${escapeHtml(fmt(tel.return_temp, 1, " °C"))}</tspan></text>
         ${s2LineSvg}
         <rect x="618" y="308" width="128" height="28" rx="8" fill="var(--sch-dt-bg)" stroke="var(--sch-dt-stroke)" />
         <text x="682" y="327" text-anchor="middle" fill="var(--sch-dt-text)" font-size="13" font-weight="800">VB ΔT ${escapeHtml(fmt(diag.vb_delta_t, 1, " K"))}</text>

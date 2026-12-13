@@ -259,7 +259,9 @@
     };
     function withHint(key, baseLabel, extraNote = "") {
       if (NP.state.lang === "en" && ENT_LABEL_EN[key]) baseLabel = ENT_LABEL_EN[key];
-      const hint = NP.getRegisterHint(key, effSeries, connType);
+      const modelLabel = NP.getModelEntityLabel(key, connType, prof.model_id, NP.state.lang);
+      if (modelLabel) baseLabel = modelLabel;
+      const hint = NP.getRegisterHint(key, effSeries, connType, prof.model_id);
       const parts = [hint, extraNote].filter(Boolean);
       return parts.length ? `${baseLabel} (${parts.join(" · ")})` : baseLabel;
     }
@@ -1304,7 +1306,7 @@
       connection_type: connType,
     });
     const hint = (k, lbl) => {
-      const h = NP.getRegisterHint(k, effSeries, connType);
+      const h = NP.getRegisterHint(k, effSeries, connType, modelId);
       return h ? `${lbl} (${h})` : lbl;
     };
     const quickKeys = [

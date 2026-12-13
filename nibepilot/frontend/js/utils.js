@@ -277,13 +277,30 @@
     };
   };
 
-  NP.getRegisterHint = function getRegisterHint(key, series, connType) {
+  NP.getRegisterHint = function getRegisterHint(key, series, connType, modelId) {
     const regs = (NP.state.pumpModels && NP.state.pumpModels.registers) || {};
     const ct = String(connType || "").trim().toLowerCase();
+    // A model-specific hint (e.g. F750 supply/return 40047/40048) wins,
+    // but only for the selected model and connection.
+    const modelRegs = (NP.state.pumpModels && NP.state.pumpModels.model_registers) || {};
+    const mid = String(modelId || "").trim().toLowerCase();
+    const modelHint = mid && modelRegs[mid] && modelRegs[mid][ct] && modelRegs[mid][ct][key];
+    if (modelHint) return modelHint;
     if (ct === "nibegw" || ct === "modbus_tcp" || ct === "myuplink") {
       return (regs[ct] && regs[ct][key]) || "";
     }
     return "";
+  };
+
+  // Model-specific field label (e.g. "BT61 Framledning S1" on F750), or ""
+  // when the selected model and connection have none for this key.
+  NP.getModelEntityLabel = function getModelEntityLabel(key, connType, modelId, lang) {
+    const labels = (NP.state.pumpModels && NP.state.pumpModels.model_labels) || {};
+    const mid = String(modelId || "").trim().toLowerCase();
+    const ct = String(connType || "").trim().toLowerCase();
+    const entry = mid && labels[mid] && labels[mid][ct] && labels[mid][ct][key];
+    if (!entry) return "";
+    return entry[lang] || entry.sv || "";
   };
 
   NP.nibeSupplyAtOutdoor = function nibeSupplyAtOutdoor(outdoorC, slope, offset, minSup, maxSup) {

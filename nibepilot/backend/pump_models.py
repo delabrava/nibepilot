@@ -537,6 +537,31 @@ REGISTER_HINTS: Dict[str, Dict[str, str]] = {
     "s_series": dict(_MODBUS_TCP_HINTS),
 }
 
+# Model-specific register hints and field labels shown in the UI instead of
+# the connection's defaults, only when that model is selected. Keep in step
+# with _MODEL_DISCOVERY_OVERRIDES in ha_common.py.
+MODEL_REGISTER_HINTS: Dict[str, Dict[str, Dict[str, str]]] = {
+    "f750": {
+        "nibegw": {
+            "supply_temp_s1": "40047",
+            "return_temp": "40048",
+        },
+    },
+}
+
+# Keys are entity keys (field labels) or i18n keys (the short texts in the
+# pump schematic, e.g. "sch_supply").
+MODEL_ENTITY_LABELS: Dict[str, Dict[str, Dict[str, Dict[str, str]]]] = {
+    "f750": {
+        "nibegw": {
+            "supply_temp_s1": {"sv": "BT61 Framledning S1", "en": "BT61 Supply S1"},
+            "return_temp": {"sv": "BT62 Returledning", "en": "BT62 Return"},
+            "sch_supply": {"sv": "Fram (BT61)", "en": "Supply (BT61)"},
+            "sch_return": {"sv": "Retur (BT62)", "en": "Return (BT62)"},
+        },
+    },
+}
+
 _MODBUS_TCP_UNVERIFIED = [
     "degree_minutes",
     "degree_minutes_write",
@@ -810,5 +835,7 @@ def export_catalog_for_client() -> Dict[str, Any]:
     return copy.deepcopy({
         "models": PUMP_MODELS,
         "registers": REGISTER_HINTS,
+        "model_registers": MODEL_REGISTER_HINTS,
+        "model_labels": MODEL_ENTITY_LABELS,
         "unverified_register_keys": UNVERIFIED_REGISTER_HINTS,
     })
