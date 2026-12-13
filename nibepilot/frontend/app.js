@@ -751,6 +751,104 @@
       });
     }
 
+    // Developer options: shown only when switched on in this browser.
+    const chkDevOptions = document.getElementById("chkDevOptions");
+    const devOptionsBody = document.getElementById("devOptionsBody");
+    if (chkDevOptions && devOptionsBody) {
+      chkDevOptions.checked = localStorage.getItem("nibepilot_dev_options") === "1";
+      devOptionsBody.hidden = !chkDevOptions.checked;
+      chkDevOptions.addEventListener("change", () => {
+        devOptionsBody.hidden = !chkDevOptions.checked;
+        localStorage.setItem("nibepilot_dev_options", chkDevOptions.checked ? "1" : "0");
+      });
+    }
+
+    // Settings import: pick a file, confirm, POST it as is. NP.api is not
+    // used because it drops the error_code the UI translates.
+    const btnConfigImport = document.getElementById("btnConfigImport");
+    const configImportFile = document.getElementById("configImportFile");
+    if (btnConfigImport && configImportFile) {
+      const MAX_IMPORT_BYTES = 1024 * 1024; // same cap as the server
+      const resultEl = document.getElementById("configImportResult");
+      const showImportResult = (lines, isError) => {
+        if (!resultEl) return;
+        resultEl.innerHTML = lines.map((l) => `<div>${NP.escapeHtml(l)}</div>`).join("");
+        resultEl.style.display = lines.length ? "block" : "none";
+        resultEl.style.color = isError ? "var(--red)" : "";
+      };
+      const importErrorText = (code, detail) => {
+        const key = `import_err_${code}`;
+        const txt = t(key);
+        if (!code || txt === key) return detail || t("config_import_failed_toast");
+        return txt.replace("{detail}", detail || "");
+      };
+
+      btnConfigImport.addEventListener("click", () => {
+        configImportFile.value = "";
+        configImportFile.click();
+      });
+
+      configImportFile.addEventListener("change", async () => {
+        const file = configImportFile.files && configImportFile.files[0];
+        if (!file) return;
+        if (file.size > MAX_IMPORT_BYTES) {
+          showImportResult([importErrorText("too_large")], true);
+          showToast(t("config_import_failed_toast"));
+          return;
+        }
+        let msg = t("confirm_config_import").replace("{file}", file.name);
+        if (state.config && state.config.operation_mode === "active") msg += t("confirm_config_import_active");
+        if (state.hasUnsavedFormEdits) msg += t("confirm_config_import_unsaved");
+        if (!window.confirm(msg)) return;
+
+        let res;
+        let data = null;
+        try {
+          const text = await file.text();
+          res = await fetch(NP.resolveApiUrl("config/import"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: text,
+          });
+          data = await res.json().catch(() => null);
+        } catch (err) {
+          showImportResult([importErrorText("", err && err.message ? err.message : String(err))], true);
+          showToast(t("config_import_failed_toast"));
+          return;
+        }
+        if (!res.ok || !data || !data.config) {
+          const code = data && data.error_code;
+          const detail = data && data.error ? String(data.error) : `HTTP ${res.status}`;
+          showImportResult([importErrorText(code, detail)], true);
+          showToast(t("config_import_failed_toast"));
+          return;
+        }
+
+        state.config = data.config;
+        state.savedConfigSnapshot = deepClone(data.config);
+        markDirty(false);
+        if (data.telemetry) state.telemetry = data.telemetry;
+        if (data.evaluation) state.evaluation = data.evaluation;
+        if (data.logs) state.logs = data.logs;
+        NP.renderFormsFromConfig();
+        NP.renderAll();
+
+        const info = data.import || {};
+        const lines = [t("import_done").replace("{source}", t(`import_source_${info.source || "config"}`))];
+        (info.notes || []).forEach((code) => {
+          const key = `import_note_${code}`;
+          const txt = t(key);
+          if (txt !== key) lines.push(txt);
+        });
+        if (info.ignored_keys && info.ignored_keys.length) {
+          lines.push(t("import_note_ignored_keys").replace("{keys}", info.ignored_keys.join(", ")));
+        }
+        showImportResult(lines, false);
+        showToast(t("config_import_done_toast"));
+        if (data.cycle_error) showToast(t("cycle_error_toast"));
+      });
+    }
+
     const btnAckAlarm = document.getElementById("btnAckAlarm");
     if (btnAckAlarm) {
       btnAckAlarm.addEventListener("click", async () => {

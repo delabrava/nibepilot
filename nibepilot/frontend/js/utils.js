@@ -144,6 +144,8 @@
     return `${loc.origin}${dirPath}api/${clean}`;
   }
 
+  NP.resolveApiUrl = resolveApiUrl;
+
   NP.api = async function api(path, method = "GET", body = null) {
     const opts = { method, headers: { "Content-Type": "application/json" } };
     if (body !== null) opts.body = JSON.stringify(body);

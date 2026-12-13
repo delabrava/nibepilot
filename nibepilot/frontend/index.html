@@ -582,6 +582,7 @@
         <div class="helper-note" id="pumpBackupSummary" style="margin-top: 4px;">...</div>
       </div>
 
+
       <div class="card danger-card">
         <div class="card-header" style="margin-bottom: 6px;">
           <div>
@@ -589,6 +590,39 @@
             <div class="card-subtitle" data-i18n="sub_danger_card">Stänger av samtliga styrmoduler, återställer standardvärden och sätter NibePilot i Simuleringsläge.</div>
           </div>
           <button type="button" class="btn btn-danger" id="btnFactoryReset" data-i18n="btn_factory_reset">Återställ allt till grundläge...</button>
+        </div>
+      </div>
+
+      <!-- Developer options: hidden behind a per-browser switch (localStorage),
+           so the settings export is not mistaken for a backup. -->
+      <div class="card" style="margin-top: 18px;" id="devOptionsCard">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="sec_dev_options_title">Utvecklaralternativ</h2>
+            <div class="card-subtitle" data-i18n="sub_dev_options_card">Verktyg för utveckling och test, t.ex. när du kör flera NibePilot-installationer parallellt. Valet sparas bara i den här webbläsaren.</div>
+          </div>
+        </div>
+        <div class="toggle-row">
+          <span data-i18n="lbl_show_dev_options">Visa utvecklaralternativ</span>
+          <label class="switch">
+            <input type="checkbox" id="chkDevOptions" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div id="devOptionsBody" hidden>
+          <div class="card-header" style="margin-top: 14px;" id="configTransferCard">
+            <div>
+              <h3 style="font-size: 15px; margin: 0;" data-i18n="sec_config_transfer_title">Exportera / importera inställningar</h3>
+              <div class="card-subtitle" data-i18n="sub_config_transfer_card">Kopiera alla NibePilot-inställningar mellan installationer, t.ex. mellan en test- och en skarp miljö.</div>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+              <a class="btn" id="btnConfigExport" href="./api/config/export" download data-i18n="btn_config_export">⬇ Exportera inställningar</a>
+              <button type="button" class="btn" id="btnConfigImport" data-i18n="btn_config_import">⬆ Importera inställningar...</button>
+              <input type="file" id="configImportFile" accept=".json,application/json" hidden />
+            </div>
+          </div>
+          <div class="helper-note" data-i18n="config_transfer_not_backup">Det här är inte en backup. Använd Home Assistants egen säkerhetskopiering för att säkerhetskopiera NibePilot, den tar även med tilläggens inställningar. Pumpens ursprungsvärden sparas i kortet Backup ovan.</div>
+          <div class="helper-note" id="configImportResult" style="margin-top: 8px; display: none;"></div>
         </div>
       </div>
     </section>
