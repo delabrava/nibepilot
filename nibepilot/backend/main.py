@@ -888,6 +888,33 @@ def _sanitize_config_for_client(cfg: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+# File format of the configuration export (GET /api/config/export). Bump it
+# when the import needs to tell old and new exports apart.
+CONFIG_EXPORT_FORMAT = 1
+
+
+def build_config_export(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Configuration export: the whole config, with a small header.
+
+    The Tibber API token is left out (the file may be shared, e.g. in a
+    bug report); an import keeps the token already stored. The position is
+    kept exact, unlike in the diagnostics file, since this file is meant
+    for moving settings to another install.
+    """
+    out = json.loads(json.dumps(cfg))
+    pr = out.get("price")
+    if isinstance(pr, dict):
+        pr.pop("tibber_api_token", None)
+    return {
+        "nibepilot_export": {
+            "kind": "config",
+            "format": CONFIG_EXPORT_FORMAT,
+            "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        },
+        "config": out,
+    }
+
+
 _INGRESS_ALLOWED_HOSTS = frozenset({"172.30.32.2", "127.0.0.1", "::1", "::ffff:127.0.0.1", "::ffff:172.30.32.2"})
 
 
@@ -1840,6 +1867,16 @@ async def route_request(
             "config": _sanitize_config_for_client(cfg),
             "logs": app.history_store.get_logs(limit=100),
         })
+
+    if path == "/api/config/export" and method == "GET":
+        body = json.dumps(build_config_export(app.config_store.get()), ensure_ascii=False, indent=2, default=str)
+        filename = f"nibepilot_config_{time.strftime('%Y-%m-%d')}.json"
+        return _build_http_response(
+            200,
+            body.encode("utf-8"),
+            "application/json; charset=utf-8",
+            extra_headers=[f'Content-Disposition: attachment; filename="{filename}"'],
+        )
 
     if path == "/api/diagnostics.json" and method == "GET":
         # v1.9.17: one-click diagnostics for GitHub issues. No secrets
