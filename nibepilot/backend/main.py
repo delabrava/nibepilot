@@ -24,7 +24,7 @@ _APP_ROOT = Path(__file__).resolve().parent.parent
 if str(_APP_ROOT) not in sys.path:
     sys.path.insert(0, str(_APP_ROOT))
 
-from backend.config_store import ConfigStore
+from backend.config_store import DEFAULT_CONFIG, ConfigStore
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.explain import explain_cycle
@@ -879,6 +879,50 @@ async def _capture_backup_if_needed(app: "NibePilotApp", cfg: Dict[str, Any]) ->
     return updated
 
 
+async def _save_config_patch(app: "NibePilotApp", patch: Dict[str, Any]) -> Dict[str, Any]:
+    """Save a config patch the way POST /api/config does (shared with the import).
+
+    Captures the pump backup when active control is switched on, restores
+    the pump when it is switched off, and applies direct pump settings
+    (which only reach the pump in active mode). Raises ValueError and the
+    like when the patch is invalid; nothing is saved then.
+    """
+    async with app._get_eval_lock():
+        prev_cfg = app.config_store.get()
+        prev_mode = prev_cfg.get("operation_mode", "simulation")
+        updated = app.config_store.update(patch)
+        app.ha.clear_write_backoff()
+        if prev_mode != "active" and updated.get("operation_mode") == "active":
+            updated = await _capture_backup_if_needed(app, updated)
+        if prev_mode == "active" and updated.get("operation_mode") != "active":
+            restore_block = SafetyValidator.restore_write_block_reason(
+                updated, require_active=False, telemetry=app.latest_telemetry
+            )
+            if restore_block:
+                app.history_store.log_decision(
+                    updated.get("operation_mode", "simulation"),
+                    "safety",
+                    f"Automatisk backupåterställning blockerad av säkerhetskontroll ({restore_block}).",
+                    f"Automatic backup restore blocked by safety validator ({restore_block}).",
+                )
+            else:
+                via_snapshot = (
+                    SafetyValidator.restore_snapshot_profile(updated) is not None
+                    and not resolve_mapping_profile(updated).get("verified")
+                )
+                await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
+                if via_snapshot:
+                    app.history_store.log_decision(
+                        updated.get("operation_mode", "simulation"),
+                        "safety",
+                        "Automatisk backupåterställning kördes via senast verifierade snapshot-profilen (nuvarande profil overifierad).",
+                        "Automatic backup restore ran via the last verified snapshot profile (current profile unverified).",
+                    )
+        if isinstance(patch.get("pump_settings"), dict):
+            await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"], app.latest_telemetry)
+    return updated
+
+
 def _sanitize_config_for_client(cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Never leak raw secret tokens (e.g. Tibber API token) in API responses."""
     out = json.loads(json.dumps(cfg))
@@ -913,6 +957,118 @@ def build_config_export(cfg: Dict[str, Any]) -> Dict[str, Any]:
         },
         "config": out,
     }
+
+
+class ConfigImportError(ValueError):
+    """A file that cannot be imported; `code` lets the UI show it in the user's language."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _drop_unknown_config_keys(
+    val: Dict[str, Any], schema: Dict[str, Any], prefix: str = ""
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Keep only keys this version knows; return the rest as dotted paths.
+
+    An export from an older or newer NibePilot can hold keys this version
+    does not have. The normal save rejects unknown keys outright, so they
+    are dropped here and listed, instead of failing the whole import. An
+    empty dict in the schema (pump_backup_snapshot) is free-form: kept as is.
+    """
+    kept: Dict[str, Any] = {}
+    dropped: List[str] = []
+    for key, sub in val.items():
+        path = f"{prefix}{key}"
+        if key not in schema:
+            dropped.append(path)
+            continue
+        expected = schema[key]
+        if isinstance(expected, dict) and expected and isinstance(sub, dict):
+            kept[key], sub_dropped = _drop_unknown_config_keys(sub, expected, f"{path}.")
+            dropped.extend(sub_dropped)
+        else:
+            kept[key] = sub
+    return kept, dropped
+
+
+def prepare_config_import(
+    payload: Any, current_cfg: Dict[str, Any]
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Turn an uploaded file into a config patch, plus a summary for the user.
+
+    Accepts a configuration export (GET /api/config/export), a diagnostics
+    file (its "config" part) or a bare configuration object. Safety rules:
+
+    - operation_mode is always set to "simulation", so an imported config
+      never starts controlling the pump before the user has checked it;
+    - a missing, empty or masked Tibber token keeps the token already stored;
+    - pump_backup_snapshot (the pump's original values, written back when
+      active control stops) is only imported when this install has none,
+      so another pump's values can never replace this pump's;
+    - keys this version does not know are dropped and listed.
+
+    Raises ConfigImportError when the file is not a NibePilot configuration.
+    """
+    if not isinstance(payload, dict):
+        raise ConfigImportError("not_object", "The file is not a JSON object.")
+    header = payload.get("nibepilot_export")
+    if isinstance(header, dict):
+        if header.get("kind") != "config":
+            raise ConfigImportError("wrong_kind", "The file is a NibePilot export, but not of settings.")
+        fmt = header.get("format")
+        if not isinstance(fmt, int) or isinstance(fmt, bool) or fmt < 1:
+            raise ConfigImportError("unknown_format", "The export file has an unknown format.")
+        if fmt > CONFIG_EXPORT_FORMAT:
+            raise ConfigImportError("newer_format", "The export file is from a newer NibePilot. Update NibePilot first.")
+        source, cfg = "export", payload.get("config")
+    elif isinstance(payload.get("config"), dict) and "mapping_profile" in payload:
+        source, cfg = "diagnostics", payload.get("config")
+    elif "pump_profile" in payload or "entities" in payload:
+        source, cfg = "config", payload
+    else:
+        raise ConfigImportError("not_nibepilot", "The file does not contain a NibePilot configuration.")
+    if not isinstance(cfg, dict):
+        raise ConfigImportError("not_object", "The configuration in the file is not a JSON object.")
+
+    patch, ignored = _drop_unknown_config_keys(json.loads(json.dumps(cfg)), DEFAULT_CONFIG)
+    notes: List[str] = []
+
+    if patch.get("operation_mode", "simulation") != "simulation":
+        notes.append("mode_set_simulation")
+    patch["operation_mode"] = "simulation"
+
+    price = patch.get("price")
+    if isinstance(price, dict):
+        token = price.get("tibber_api_token")
+        if token is None or token == "" or token == TOKEN_MASK:
+            price.pop("tibber_api_token", None)
+            if str((current_cfg.get("price") or {}).get("tibber_api_token") or "").strip():
+                notes.append("tibber_token_kept")
+
+    if "pump_backup_snapshot" in patch:
+        imported_snap = patch.get("pump_backup_snapshot")
+        if current_cfg.get("pump_backup_snapshot"):
+            patch.pop("pump_backup_snapshot")
+            if imported_snap:
+                notes.append("backup_kept_existing")
+        elif imported_snap:
+            notes.append("backup_imported")
+        else:
+            patch.pop("pump_backup_snapshot")
+
+    loc = patch.get("location")
+    if isinstance(loc, dict):
+        lat, lon = loc.get("latitude"), loc.get("longitude")
+        whole = all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and float(v).is_integer()
+            for v in (lat, lon)
+        )
+        if source == "diagnostics" or whole:
+            notes.append("location_rounded")
+
+    return patch, {"source": source, "notes": notes, "ignored_keys": ignored}
 
 
 _INGRESS_ALLOWED_HOSTS = frozenset({"172.30.32.2", "127.0.0.1", "::1", "::ffff:127.0.0.1", "::ffff:172.30.32.2"})
@@ -1338,39 +1494,7 @@ async def route_request(
             # Preserve stored Tibber API token when the client submits the masked placeholder
             if isinstance(patch.get("price"), dict) and patch["price"].get("tibber_api_token") == TOKEN_MASK:
                 patch["price"].pop("tibber_api_token", None)
-            async with app._get_eval_lock():
-                prev_cfg = app.config_store.get()
-                prev_mode = prev_cfg.get("operation_mode", "simulation")
-                updated = app.config_store.update(patch)
-                app.ha.clear_write_backoff()
-                if prev_mode != "active" and updated.get("operation_mode") == "active":
-                    updated = await _capture_backup_if_needed(app, updated)
-                if prev_mode == "active" and updated.get("operation_mode") != "active":
-                    restore_block = SafetyValidator.restore_write_block_reason(
-                        updated, require_active=False, telemetry=app.latest_telemetry
-                    )
-                    if restore_block:
-                        app.history_store.log_decision(
-                            updated.get("operation_mode", "simulation"),
-                            "safety",
-                            f"Automatisk backupåterställning blockerad av säkerhetskontroll ({restore_block}).",
-                            f"Automatic backup restore blocked by safety validator ({restore_block}).",
-                        )
-                    else:
-                        via_snapshot = (
-                            SafetyValidator.restore_snapshot_profile(updated) is not None
-                            and not resolve_mapping_profile(updated).get("verified")
-                        )
-                        await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
-                        if via_snapshot:
-                            app.history_store.log_decision(
-                                updated.get("operation_mode", "simulation"),
-                                "safety",
-                                "Automatisk backupåterställning kördes via senast verifierade snapshot-profilen (nuvarande profil overifierad).",
-                                "Automatic backup restore ran via the last verified snapshot profile (current profile unverified).",
-                            )
-                if isinstance(patch.get("pump_settings"), dict):
-                    await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"], app.latest_telemetry)
+            updated = await _save_config_patch(app, patch)
         except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
         eval_res, cycle_error = await _safe_run_cycle(app, force_write=True)
@@ -1867,6 +1991,33 @@ async def route_request(
             "config": _sanitize_config_for_client(cfg),
             "logs": app.history_store.get_logs(limit=100),
         })
+
+    if path == "/api/config/import" and method == "POST":
+        try:
+            payload = json.loads(body.decode("utf-8") if body else "", parse_constant=_reject_json_constant)
+            patch, summary = prepare_config_import(payload, app.config_store.get())
+            updated = await _save_config_patch(app, patch)
+        except ConfigImportError as exc:
+            return _json_response({"error": str(exc), "error_code": exc.code}, status=400)
+        except json.JSONDecodeError as exc:
+            return _json_response({"error": f"The file is not valid JSON ({exc.msg}).", "error_code": "not_json"}, status=400)
+        except (ValueError, TypeError, AttributeError, UnicodeDecodeError) as exc:
+            # Rejected by the normal config validation (e.g. a wrong type); nothing was saved.
+            return _json_response({"error": str(exc), "error_code": "invalid_config"}, status=400)
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=True)
+        app.history_store.log_decision(
+            updated.get("operation_mode", "simulation"),
+            "config",
+            f"Inställningar importerade från fil ({summary['source']}); driftläge satt till Simulering.",
+            f"Settings imported from file ({summary['source']}); operation mode set to Simulation.",
+        )
+        return _json_response(_with_cycle_error({
+            "import": summary,
+            "config": _sanitize_config_for_client(app.config_store.get()),
+            "telemetry": app.latest_telemetry,
+            "evaluation": eval_res,
+            "logs": app.history_store.get_logs(limit=35),
+        }, cycle_error))
 
     if path == "/api/config/export" and method == "GET":
         body = json.dumps(build_config_export(app.config_store.get()), ensure_ascii=False, indent=2, default=str)
