@@ -133,6 +133,26 @@ def explain_cycle(
         parts = _parts(evaluation, sv)
         if parts:
             segs.append(f"{'Varför' if sv else 'Why'}: " + ", ".join(parts) + ".")
+        indoor = evaluation.get("indoor") or {}
+        if indoor.get("draft_guard_active"):
+            frozen = _num(indoor.get("draft_guard_frozen_s1"))
+            rem = indoor.get("draft_guard_remaining_min")
+            drop = _num(indoor.get("draft_guard_drop_c"))
+            details: List[str] = []
+            if drop is not None and frozen is not None:
+                details.append(
+                    f"{'snabbt fall' if sv else 'rapid drop'} -{_f(drop, 1, sv)} °C → {'håller' if sv else 'holding'} {_f(frozen, 1, sv)} °C"
+                )
+            elif frozen is not None:
+                details.append(f"{'håller' if sv else 'holding'} {_f(frozen, 1, sv)} °C")
+            if rem is not None:
+                details.append(f"{rem} min {'kvar' if sv else 'left'}")
+            suffix = f" ({', '.join(details)})" if details else ""
+            segs.append(f"{'Vädringsskydd aktivt' if sv else 'Draft guard active'}{suffix}.")
+        if comb.get("heater_guard_active") or comb.get("peak_shaving_active") or comb.get("alarm_paused"):
+            guard_reason = str(comb.get("reason_sv" if sv else "reason_en") or "").strip()
+            if guard_reason:
+                segs.append(guard_reason if guard_reason.endswith(".") else guard_reason + ".")
         if hw.get("enabled"):
             mode_key = str(hw.get("demand_mode") or "normal")
             name = (_HW_MODE_SV if sv else _HW_MODE_EN).get(mode_key, mode_key)

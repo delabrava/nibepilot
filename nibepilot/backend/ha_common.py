@@ -83,10 +83,13 @@ NON_ACKABLE_ALARM_CODES = frozenset({"on", "true", "problem", "active", "aktivt 
 # TIF M12658EN alarm list SMO 40, NIBE Modbus S-series document (Active
 # alarm 2195 / HA 32196 "Class 1 alarm", Alarm number 1975 / HA 31976),
 # yozik04/nibe register files.
-# Codes Nibe lists as information messages, never alarms:
+# Codes Nibe lists as information messages, never alarms (plus S1156/S1256
+# periodic EEV calibration pause on register 31976; alarm_class1 == True
+# still takes precedence in _classify_alarm):
 INFO_ALARM_CODES: Dict[int, Tuple[str, str]] = {
     183: ("Avfrostning pågår", "Defrosting in progress"),
     270: ("Kompressorn förvärms (kallstart)", "Compressor preheating (cold start)"),
+    561: ("Kalibrering av expansionsventil (EEV)", "Expansion valve (EEV) calibration"),
 }
 # Codes that the S-series alarm number shows during a normal defrost
 # (reported on an S735 via myUplink: 221 comes and goes with every
@@ -347,7 +350,7 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
     "hotwater_charging": [r"(?<![0-9])30010(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
     "hw_stop_eco": [r"^(number|sensor)\..*(stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
     "hw_stop_normal": [r"^(number|sensor)\..*(stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
-    "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
+    "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx|stop.*temp.*hw.*high|stop.*hw.*high)"],
     "degree_minutes": [
         # v1.9.15: degree minutes on Modbus TCP = 40012 (Nibe ID 11, confirmed
         # in a VVM S325 register export). 40019 is "Begränsning GM" there and
@@ -436,7 +439,7 @@ _MYUPLINK_DISCOVERY_RULES: Dict[str, List[str]] = {
     "hotwater_charging": [r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
     "hw_stop_eco": [r"^(number|sensor)\..*(stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
     "hw_stop_normal": [r"^(number|sensor)\..*(stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
-    "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
+    "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx|stop.*temp.*hw.*high|stop.*hw.*high)"],
     "degree_minutes": [r"^sensor\..*(degree.*minute|gradminut)"],
     "dm_start_heating": [r"^(number|sensor)\..*(dm.*start.*heat|dm.*start.*compressor|start.*compressor|start.*kompressor|start.*gm|start.*dm)"],
     "compressor_freq": [r"compressor.*freq", r"kompressor.*frekvens"],

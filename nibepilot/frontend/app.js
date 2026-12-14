@@ -177,6 +177,7 @@
   function applyBootstrapData(boot) {
     const { state } = NP;
     state.config = boot.config;
+    if (boot.app_version) state.appVersion = boot.app_version;
     if (boot.pump_models) state.pumpModels = boot.pump_models;
     if (boot.connection_profiles) state.connectionProfiles = boot.connection_profiles;
     if (boot.entity_specs) state.entitySpecs = boot.entity_specs;
@@ -210,6 +211,7 @@
         }
       }
       state.telemetry = snap.telemetry || state.telemetry;
+      if (snap.app_version) state.appVersion = snap.app_version;
       state.evaluation = snap.evaluation || state.evaluation;
       if (snap.advisor) state.advisor = snap.advisor;
       state.stats24h = snap.stats_24h || state.stats24h;
@@ -360,6 +362,20 @@
     document.querySelectorAll("#navTabs .nav-tab").forEach((btn) => {
       btn.addEventListener("click", () => activateTab(btn.dataset.tab));
     });
+
+    const priceStripEl = document.getElementById("priceLiveStrip");
+    if (priceStripEl) {
+      priceStripEl.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("[data-jump-safety]");
+        if (!btn) return;
+        activateTab("curve");
+        requestAnimationFrame(() => {
+          const target = document.getElementById("formSafety");
+          const card = target ? target.closest(".card") : null;
+          if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      });
+    }
 
     const sbBtn = document.getElementById("btnSidebarToggle");
     const sbBackdrop = document.getElementById("sidebarBackdrop");
@@ -527,7 +543,7 @@
     });
 
     const MASTER_CASCADES = {
-      "indoor.enabled": ["indoor.dm_brake_enabled", "indoor.dm_reset_enabled"],
+      "indoor.enabled": ["indoor.draft_guard_enabled", "indoor.dm_brake_enabled", "indoor.dm_reset_enabled"],
       "weather.enabled": ["weather.wind_enabled", "weather.sun_enabled"],
       "price.enabled": ["price.include_vat", "price.min_indoor_guard_enabled", "price.fast_start_dm_enabled"],
       "hotwater.enabled": [
@@ -1476,14 +1492,16 @@
       const el = document.getElementById(id);
       if (!el) return;
       el.innerHTML = tiles
-        .map(
-          (item) => `
-          <div class="live-mini-box">
+        .map((item) => {
+          const tag = item.jumpSafety ? 'button type="button" class="live-mini-box is-clickable" data-jump-safety="1"' : 'div class="live-mini-box"';
+          const closeTag = item.jumpSafety ? "button" : "div";
+          return `
+          <${tag}>
             <div class="live-mini-label">${escapeHtml(item.label)}</div>
             <div class="live-mini-val ${escapeHtml(item.cls || "")}">${escapeHtml(item.val)}</div>
             ${item.sub ? `<div class="live-mini-sub">${escapeHtml(item.sub)}</div>` : ""}
-          </div>`
-        )
+          </${closeTag}>`;
+        })
         .join("");
       NP.queueStripBalance();
     };
@@ -1495,13 +1513,32 @@
     const dmUnmeasuredSub = dmUnmeasured
       ? (state.lang === "en" ? "Write register (unmeasured)" : "Skrivregister (omätt)")
       : "";
-    renderStrip("indoorLiveStrip", [
+    const draftCfgOn = Boolean(c.indoor && c.indoor.enabled && c.indoor.draft_guard_enabled);
+    const draftActive = Boolean(indRes.draft_guard_active);
+    const indoorStripItems = [
       { label: state.lang === "en" ? "Indoor Temp S1" : "Inomhustemperatur", val: fmt(tel.indoor_temp_s1, 2, " °C"), sub: `${t("lbl_target_short")}: ${fmt(indRes.target_s1 ?? (c.indoor && c.indoor.target_s1), 1, " °C")}`, cls: "accent" },
       { label: state.lang === "en" ? "Deviation" : "Avvikelse", val: devPct !== null && devPct !== undefined ? `${devPct >= 0 ? "+" : ""}${fmt(devPct, 1)} %` : "—", cls: devPct !== null && Math.abs(devPct) > 2 ? "amber" : "" },
       { label: state.lang === "en" ? "Curve Offset" : "Kurvjustering", val: `${indOff >= 0 ? "+" : ""}${fmt(indOff, 2)} K`, cls: indOff > 0 ? "amber" : indOff < 0 ? "green" : "" },
       { label: t("kpi_outdoor"), val: fmt(tel.outdoor_temp, 1, " °C") },
       { label: t("kpi_degree_min"), val: dmDisplayVal, sub: dmUnmeasuredSub, cls: dmUnmeasured ? "amber" : "" },
-    ]);
+    ];
+    if (draftCfgOn || draftActive) {
+      const frozenTxt = indRes.draft_guard_frozen_s1 !== null && indRes.draft_guard_frozen_s1 !== undefined
+        ? `${t("draft_guard_holding_prefix")} ${fmt(indRes.draft_guard_frozen_s1, 1, " °C")}`
+        : "";
+      const remTxt = indRes.draft_guard_remaining_min !== null && indRes.draft_guard_remaining_min !== undefined
+        ? `${indRes.draft_guard_remaining_min} ${t("draft_guard_min_left")}`
+        : "";
+      const activeSub = [frozenTxt, remTxt].filter(Boolean).join(" · ");
+      const armedSub = `≥ ${fmt((c.indoor && c.indoor.draft_drop_c) ?? 0.6, 1, " °C")} / 30 min · ${Math.round((c.indoor && c.indoor.draft_hold_min) ?? 45)} min`;
+      indoorStripItems.push({
+        label: t("draft_guard_tile_lbl"),
+        val: draftActive ? t("draft_guard_active_val") : t("draft_guard_ready_val"),
+        sub: draftActive ? activeSub : armedSub,
+        cls: draftActive ? "amber" : "green",
+      });
+    }
+    renderStrip("indoorLiveStrip", indoorStripItems);
     const blockedZones = (ev.combined && ev.combined.curve_blocked_zones) || [];
     if (blockedZones.length) {
       const indoorEl = document.getElementById("indoorLiveStrip");
@@ -1518,10 +1555,26 @@
     }
 
     const combRes = ev.combined || {};
+    const guardCfgOn = Boolean(c.safety && c.safety.heater_guard_enabled);
+    const guardIsActive = Boolean(combRes.heater_guard_active);
+    const dmStartVal = Number((c.safety && c.safety.heater_start_dm) ?? -400);
+    const dmMarginVal = Number((c.safety && c.safety.heater_margin_dm) ?? 90);
+    const dmFloorVal = Math.round(dmStartVal + dmMarginVal);
+    const indoorDropCfg = Number((c.safety && c.safety.heater_guard_indoor_drop_c) ?? 1.0);
+    const guardStateTxt = !guardCfgOn
+      ? t("heater_guard_state_off")
+      : guardIsActive
+      ? t("heater_guard_state_active")
+      : t("heater_guard_state_ready");
+    const guardStateCls = !guardCfgOn ? "amber" : guardIsActive ? "amber" : "green";
+    const guardSubTxt = guardCfgOn
+      ? `${state.lang === "en" ? "DM floor" : "GM-gräns"} ${dmFloorVal} · ${state.lang === "en" ? "Drop" : "Sänkning"} ${fmt(indoorDropCfg, 1)} °C`
+      : t("heater_guard_open_sub");
     renderStrip("safetyLiveStrip", [
       { label: t("lbl_total_offset"), val: `${Number(combRes.offset_s1 || 0) >= 0 ? "+" : ""}${fmt(combRes.offset_s1, 1)} K`, cls: "accent" },
       { label: t("kpi_degree_min"), val: dmDisplayVal, sub: dmUnmeasuredSub, cls: dmUnmeasured ? "amber" : "" },
       { label: state.lang === "en" ? "Aux Heater" : "Elpatron just nu", val: fmt(tel.heater_power, 1, " kW"), cls: Number(tel.heater_power || 0) > 0.1 ? "red" : "green" },
+      { label: t("lbl_heater_guard_tile"), val: guardStateTxt, sub: guardSubTxt, cls: guardStateCls },
     ]);
 
     const wRes = ev.weather || {};
@@ -1573,6 +1626,13 @@
           none: state.lang === "en" ? "No prices" : "Inga priser",
         })[pRes.source] || "—",
         sub: pRes.source === "spot_api" ? (state.lang === "en" ? "Spot price" : "Spotpris") : "",
+      },
+      {
+        label: t("lbl_heater_guard_tile"),
+        val: guardStateTxt,
+        sub: t("heater_guard_open_sub"),
+        cls: guardStateCls,
+        jumpSafety: true,
       },
     ]);
     {
@@ -2008,9 +2068,10 @@
     if (!state.config) return;
     const prof = state.config.pump_profile || {};
     document.getElementById("headerModelTitle").textContent = `NibePilot • ${prof.model_name || "Nibe"}`;
+    const verPrefix = state.appVersion ? `v${state.appVersion} • ` : "";
     document.getElementById("headerConnSubtitle").textContent = state.haInfo.connected
-      ? `${t("subtitle_connected")} (${state.haInfo.location_name || ""})`
-      : t("subtitle_demo");
+      ? `${verPrefix}${t("subtitle_connected")} (${state.haInfo.location_name || ""})`
+      : `${verPrefix}${t("subtitle_demo")}`;
 
     const curMode = state.config.operation_mode || "simulation";
     document.querySelectorAll("#modePills .mode-pill").forEach((b) => {

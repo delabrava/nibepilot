@@ -1,5 +1,53 @@
 # Changelog – NibePilot
 
+## 1.9.33 (2026-12-14) — Fix för fryst givare (last_reported), tydligare failsafe-logg, S1256 register 40063 och F370 myUplink
+
+- **Fryst/föråldrad givare läser `last_reported` (`ha_telemetry.py`):** Kontrollerar nu senaste giltiga tidsstämpel bland HA:s `last_reported`, `last_updated` och `last_changed`. När en ute- eller rumsgivare står helt stilla i flera timmar uppdaterar HA `last_reported` utan att ändra `last_updated` — tidigare flaggade NibePilot det felaktigt som en fryst givare efter 150 minuter och återgick till `0,0`.
+- **Tydligare loggning i Diagnostik (`main.py`):**
+  - Failsafe-återställning av pumpen vid omstart/uppdatering eller lägesbyte loggar nu alltid exakt vilka värden som återställdes i *Beslutslogg i realtid* (så återställningar tillbaka till grundläge/backup aldrig sker tyst).
+  - Om en verkligt föråldrad/saknad givare blockerar skrivning loggas det tydligt en gång (utan loggspam varje minut).
+- **S1256 / Modbus TCP register `40063` (`entity_specs.py`, `ha_common.py`, `entity_picker.js`, `docs/modellmatris.md`):** Bekräftar och lägger till `40063` (`number.stop_temperature_hw_high_temperature_40063`) för `hw_stop_lux` i S-serien (Modbus TCP), inklusive auto-upptäckt, samt delar upp felmeddelandet för overifierade register så de inte längre felaktigt benämns som F-serie/NibeGW.
+- **F370 via myUplink (`entity_specs.py`, `main.py`):** Godkänner entitet med `_offset` för `curve_offset_s1`..`s4` när live-attributen från HA bekräftar exakt `-10..+10` och steg `1` (och namnet inte gäller kylning, kalibrering, rumsgivare eller varmvatten), samt rensar uppstartsvarningen när live-status bekräftats.
+- **Tester:** Nya regressionstester för samtliga fyra rättningar i `tests/test_fix_1933_user_reports.py`.
+
+## 1.9.32 (2026-12-13) — Valbart vädrings- & chockfallsskydd för inomhusgivare
+
+- **Vädrings- & chockfallsskydd (av som standard, aktiveras under *Inomhusreglering*):**
+  - Upptäcker plötsliga lokala temperaturfall inom 30 minuter (standard `0,6 °C`, valbart `0,3–2,0 °C`) — exempelvis öppet vädringsfönster, altandörr eller lokal kyla vid givaren — och fryser tillfälligt en referenstemperatur från före fallet (högst upp till måltemperaturen) under upp till vald hålltid (standard `45 min`, valbart `15–120 min`).
+  - Skyddar både inomhusregleringen och elpatronvaktens innesänkningsspärr (`heater_guard_indoor_drop_c`) så elementen inte värms skållheta i onödan, medan den verkliga mätta temperaturen alltid visas i gränssnittet.
+  - Alltid fail-safe: släpper direkt när rummet återhämtar sig inom `0,2 °C` från fryst nivå, vid nödsäkerhet (`≥ 3,0 °C` under mål eller `≤ 10,0 °C`), eller när max hålltid löper ut (utan att trigga om i loop). Enstaka spikhopp uppåt och avkylning över måltemp (t.ex. utvädrad kaminvärme) filtreras bort.
+- **Gränssnitt & förklaringar:** Snygg utfällbar inställningsbox direkt under *Inomhusreglering*, live-statusbricka (*Redo* / *Aktivt*) i `indoorLiveStrip`, hjälptext i `?`-guiden samt klartext i `explain_cycle()` och beslutsloggen.
+- **Dokumentation & tester:** Uppdaterar `docs/moduler.md`, `docs/manual.md` och `README.md`, samt lägger till omfattande regressionstester i `tests/test_fix_1932_draft_guard.py`.
+
+## 1.9.31 (2026-12-13) — S-serie EEV-kalibrering (kod 561) hanteras som driftinformation
+
+- **S-serie EEV-kalibrering (kod `561`) blockerar inte längre styrningen:** Lägger till NIBE S1156/S1256:s periodiska kalibrering av den elektroniska expansionsventilen (`561` i `INFO_ALARM_CODES` i `ha_common.py`) som neutral driftinformation i stället för ett aktivt larm på register `31976`. Om pumpen rapporterar ett verkligt klass 1-larm (`alarm_class1`) fortsätter det alltid att blockera styrningen.
+- **Tester:** Utökar `tests/test_fix_1922_alarm_model.py` med regressionstester för kod `561` (både som normal driftinfo och med aktivt klass 1-larm).
+
+## 1.9.30 (2026-12-13) — Höjt dygnstak i S-betan, synlig version i översikten och tydligare rådgivartexter
+
+- **Höjt dygnstak i S-seriens Modbus TCP-beta (`12 K` / `36` skrivningar per dygn):** Efter bekräftad stabil drift på riktiga S-pumpar höjs S-betans dygnstak från `6 K / 24` till `12 K / 36` (fortsatt max `1,0 K` per skrivning och återläsningskontroll efter varje skrivning; myUplink-molnbetan behåller sitt snävare molntak).
+- **Synlig version i sidomenyn & översikten:** Aktuellt versionsnummer (`v1.9.30`) visas nu direkt i sidohuvudet på alla flikar (utöver *Diagnostik & Logg* och diagnostikfilen).
+- **Tydligare texter på rådgivarkorten:** Förtydligar att "avstängda funktioner" gäller NibePilots egna moduler (och går att testa riskfritt i *Simuleringsläge*), samt att besparingssiffrorna är schablonuppskattningar mot fast värmekurva utan elprisstyrning.
+
+## 1.9.29 (2026-12-13) — VV-AI sparas nu permanent i /data och fångar duschar vid snabb varmvattenstart
+
+- **VV-AI sparas nu permanent i `/data` mellan omstarter och uppdateringar:** `NibePilotApp()` skickar nu `ConfigStore`:s verkliga datakatalog (`NIBEPILOT_DATA_DIR`, i produktion `/data`) vidare till både `HistoryStore` och `ControlEngine`/`VvAiEngine`, och `ControlEngine(data_dir=None)` respekterar `NIBEPILOT_DATA_DIR` när variabeln är satt. Tidigare skapades en ny tillfällig `/tmp`-mapp vid varje add-on-start, vilket gjorde att inlärda VV-AI-profiler nollställdes vid uppdatering och omstart.
+- **Full duschmätning när `HOT WATER` slår in mitt under dusch:** Om ett verkligt tapp redan börjat på `BT6` under värme-/vilodrift fortsätter `observe_bt6()` att följa nedgången tills `BT6` vänder uppåt (+0,5 °C) eller tappar av, även om växelventilen slår över till varmvattenladdning direkt under duschen. Rena laddstarter utan föregående tapp ignoreras fortsatt som tidigare.
+- **Tester:** Nya regressionstester i `tests/test_fix_1929_vv_ai_persistence.py` (inkl. fullt produktionsomstartstest med `NibePilotApp(data_dir=None)` och uppspelning av verklig dusch över `HOT WATER`-omslag).
+
+## 1.9.28 (2026-12-13) — Smartare Elpatronvakt, tydligare förklaringar och versionsvisning
+
+- **Smartare Elpatronvakt (Nivå 1, fail-safe):**
+  - Spärrar alltid pris- och väderhöjningar nära elpatronen oavsett utetemperatur (tar bort `-10 °C`-undantaget för prishöjning).
+  - Dämpar prishöjningar stegvis vid sträng kyla under `heater_guard_no_drop_below_c` även innan gradminuterna nått tillsatsgränsen.
+  - Ny inställning **Tillåten innesänkning under måltemp (°C)** (`safety.heater_guard_indoor_drop_c`, standard `1,0 °C`): håller tillbaka små innetemp-höjningar nära elpatronstarten tills innetempen faktiskt fallit under den tillåtna gränsen.
+  - Sänker standardvärdet för reservgränsen `allow_heater_below_outdoor_c` från `-10 °C` till `-20 °C` (används bara när inomhusstyrning är avstängd eller innegivare saknas), samt markerar `heater_guard_active` tydligt när elpatronen faktiskt går.
+- **Tydligare förklaringar & snabbgenväg i gränssnittet:** `explain_cycle()` tar nu med elpatronvaktens, effektvaktens eller larmpausens orsak i klartext; *Elpris*-fliken har en klickbar *Elpatronvakt*-bricka som hoppar direkt till inställningen under *Värmekurva & Gränser*, och *Elpatronvakt*-kortet visar status och gränser live.
+- **Rensar pausvarning vid sparning:** `clear_write_backoff()` rensar nu även `foreign_changes` när användaren sparar inställningar, så den gula pausvarningen försvinner direkt.
+- **Riktig add-on-version (`app_version`):** Läses ur `config.yaml` (inkl. `COPY config.yaml /app/config.yaml` i `Dockerfile`), skickas i `/api/health`, `/api/bootstrap`, `/api/state` och diagnostikfilen samt visas under *Diagnostik & Logg*.
+- **Tester:** Nya regressionstester i `tests/test_fix_1928_heater_guard.py`.
+
 ## 1.9.27 (2026-12-13) — Rätt hemkoordinater för väderprognos, synlig väderkälla och samstämd prognostemperatur
 
 - **Automatisk synk av Home Assistants hemkoordinater:** Vid uppstart hämtas `latitude` och `longitude` från HA `/config` även när startguiden redan är klar om inställningen fortfarande stod kvar på Stockholms standardvärde (`59.3293, 18.0686`). Egna inmatade koordinater rörs aldrig.

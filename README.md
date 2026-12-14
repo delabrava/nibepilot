@@ -20,7 +20,7 @@ Följ, förstå och optimera din värmepump direkt i Home Assistant.
 ## Vad gör NibePilot?
 
 - **Visar hur pumpen jobbar:** flödesschema i realtid, temperaturer, gradminuter, drifttider, elpatron, borrhål och historik i flera år.
-- **Optimerar efter elpris, väder och innetemperatur:** justerar kurvan lite i taget och lägger varmvattnet på billiga timmar.
+- **Optimerar efter elpris, väder och innetemperatur:** justerar kurvan lite i taget (med valbart vädrings- och chockfallsskydd samt elpatronvakt) och lägger varmvattnet på billiga timmar.
 - **Förklarar vad den gör:** beslutsloggen visar vad NibePilot ändrade, eller skulle ha ändrat, och varför.
 - **Visar energi och kostnad:** kWh och kronor för pump, hus och elpatron, räknat från samma dag så att det går att jämföra.
 - **Rapport i Home Assistant:** varje vecka eller månad en avisering med siffrorna för perioden och vad NibePilot gjorde. Kan stängas av.
@@ -48,6 +48,10 @@ NibePilot startar alltid i **Simulering** och skriver ingenting till pumpen för
 **Vilka pumpar är kartlagda?** Alla modeller i startguiden har register från Home Assistants egna registerfiler (yozik04/nibe 2.27.0) och NIBE:s Modbus-dokument. På riktig pump bekräftat: **F1245** (NibeGW, läsning och styrning) och registren för **VVM S325** (registerexport). Delvis bekräftat av användare: F370, S735, S1256 och F2120 via myUplink. Övriga bygger bara på dokumentation. Hela tabellen med källa per modell: [manualen](docs/manual.md#vilka-pumpar-är-kartlagda-och-på-vilken-dokumentation).
 
 ## Kom igång
+
+[![Lägg till NibePilot i Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Ffpow1%2Fnibepilot)
+
+*1-klicksgenväg via My Home Assistant (eller lägg till manuellt i steg 2 nedan).*
 
 1. Koppla in pumpen i Home Assistant med [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) (NibeGW eller Modbus TCP) eller [myUplink](https://www.home-assistant.io/integrations/myuplink/), och slå på entiteterna. Listan finns i [manualen](docs/manual.md).
 2. I Home Assistant: **Inställningar → Tillägg → Tilläggsbutik → ⋮ → Arkiv**, lägg till `https://github.com/fpow1/nibepilot`.
@@ -77,7 +81,7 @@ NibePilot är gratis och öppen källkod. Utvecklingen görs med hjälp av AI, o
 
 **Beta, under development.** NibePilot is built in spare time for the author's own F1245 (ground source), the only pump it can be tested on. Everything else relies on users' feedback. It is developed with the help of AI.
 
-NibePilot shows how your Nibe heat pump works (live flow diagram, temperatures, degree minutes, run times, aux heater, borehole and multi-year history), optimises it by electricity price, weather and indoor temperature, explains every decision in a readable log, shows energy and cost for pump, house and aux heater, and sends a weekly summary to Home Assistant every Monday. It always starts in **Simulation** and writes nothing until you switch on **Active control**.
+NibePilot shows how your Nibe heat pump works (live flow diagram, temperatures, degree minutes, run times, aux heater, borehole and multi-year history), optimises it by electricity price, weather and indoor temperature (including an optional draft & open-window guard and smart aux-heater guard), explains every decision in a readable log, shows energy and cost for pump, house and aux heater, and sends a weekly summary to Home Assistant every Monday. It always starts in **Simulation** and writes nothing until you switch on **Active control**.
 
 | Connection | Pumps | Simulation | For NibePilot to control |
 | :--- | :--- | :--- | :--- |
@@ -93,7 +97,9 @@ The **automation** never changes curve slope, stop temperatures, min/max supply 
 
 **Auto operating mode is recommended.** Leave the pump in *Auto* (menu 4.2 on F-series): it stops heating itself at the stop temperature, so NibePilot no longer has a separate summer mode. **Which connection?** F-series: NibeGW/MODBUS 40 if you can. S-series: Modbus TCP (menu `7.5.9` on the pump). myUplink only if nothing local works: it goes through the cloud, is slower and writes may need Premium. **Which pumps are mapped?** Every model in the wizard uses registers from Home Assistant's own register files (yozik04/nibe 2.27.0) and NIBE's Modbus documents. Confirmed on a real pump: **F1245** (NibeGW, read and control) and the **VVM S325** registers (register export). Partly confirmed by users: F370, S735, S1256 and F2120 via myUplink. The rest rely on documentation only. Full table with the source per model: [manual](docs/manual.md#vilka-pumpar-är-kartlagda-och-på-vilken-dokumentation).
 
-Install: add `https://github.com/fpow1/nibepilot` as an add-on repository, install **NibePilot**, open it from the sidebar and follow the setup wizard. Report bugs on [GitHub Issues](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml) with pump model, connection, version and the log. Support the project: [buy me a coffee ☕](https://buymeacoffee.com/S9awGNtJrJ).
+[![Add NibePilot to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Ffpow1%2Fnibepilot)
+
+Install: click the badge above (or add `https://github.com/fpow1/nibepilot` as an add-on repository), install **NibePilot**, open it from the sidebar and follow the setup wizard. Report bugs on [GitHub Issues](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml) with pump model, connection, version and the log. Support the project: [buy me a coffee ☕](https://buymeacoffee.com/S9awGNtJrJ).
 
 ## Utveckling / Development
 

@@ -688,6 +688,14 @@
         sliderField("indoor.away_drop_c", "lbl_away_drop", c.indoor.away_drop_c, 0, 6, 0.5, " °C", false, "desc_away_drop") +
         `</div>` +
         subFeatureBox(
+          "indoor.draft_guard_enabled",
+          "lbl_draft_guard",
+          Boolean(c.indoor.draft_guard_enabled),
+          sliderField("indoor.draft_drop_c", "lbl_draft_drop", c.indoor.draft_drop_c ?? 0.6, 0.3, 2.0, 0.1, " °C", false, "desc_draft_drop") +
+            sliderField("indoor.draft_hold_min", "lbl_draft_hold", c.indoor.draft_hold_min ?? 45, 15, 120, 5, " min", false, "desc_draft_hold"),
+          "desc_draft_guard"
+        ) +
+        subFeatureBox(
           "indoor.dm_brake_enabled",
           "lbl_dm_brake",
           c.indoor.dm_brake_enabled,
@@ -890,7 +898,8 @@
         c.safety.heater_guard_enabled,
         numField("safety.heater_start_dm", "lbl_heater_start_dm", c.safety.heater_start_dm, "10", -2000, -50) +
           sliderField("safety.heater_margin_dm", "lbl_heater_margin_dm", c.safety.heater_margin_dm, 20, 250, 10, " GM") +
-          sliderField("safety.allow_heater_below_outdoor_c", "lbl_allow_heater_c", c.safety.allow_heater_below_outdoor_c, -25, 5, 1, " °C") +
+          sliderField("safety.heater_guard_indoor_drop_c", "lbl_heater_indoor_drop_c", c.safety.heater_guard_indoor_drop_c ?? 1.0, 0.2, 4.0, 0.1, " °C", false, "desc_heater_indoor_drop_c") +
+          sliderField("safety.allow_heater_below_outdoor_c", "lbl_allow_heater_c", c.safety.allow_heater_below_outdoor_c ?? -20, -30, 5, 1, " °C", false, "desc_allow_heater_c") +
           toggleField("safety.heater_guard_block_price_drop", "lbl_heater_block_drop", c.safety.heater_guard_block_price_drop !== false, false, "desc_heater_block_drop") +
           sliderField("safety.heater_guard_no_drop_below_c", "lbl_heater_no_drop_c", c.safety.heater_guard_no_drop_below_c ?? -5, -20, 5, 1, " °C"),
         "desc_heater_guard"

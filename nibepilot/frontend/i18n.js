@@ -129,6 +129,9 @@ window.NIBEPILOT_I18N = {
     desc_target_s1: "Önskad rumstemperatur som styr hur mycket kurvan ska kompenseras.",
     desc_gain_s1: "Hur starkt innegivaren justerar kurvan. OBS: Golvvärme i betong bör sällan ha över 2,0.",
     desc_away_drop: "Automatisk sänkning av inomhusmål när bortaläget är aktivt.",
+    desc_draft_guard: "Pausar plötsliga temperaturfall (öppet fönster, altandörr eller lokal kyla vid givaren) så pumpen och elpatronvakten inte drar på skållheta element i onödan.",
+    desc_draft_drop: "Hur stort snabbt temperaturfall inom 30 minuter som aktiverar vädringsskyddet.",
+    desc_draft_hold: "Längsta tid som skyddet håller fast temperaturen innan vanlig reglering tar över igen.",
     desc_dm_brake: "Bromsar gradminuter till startvärdet om solen/kaminen värmer upp rummet över målet.",
     desc_dm_reset: "Nollställer/stoppar gradminuter helt vid kraftig övertemperatur inne.",
     desc_lookahead: "Hur många timmar framåt väderprognosen läses av (golvvärme 5–8h, radiatorer 3–4h).",
@@ -354,6 +357,14 @@ window.NIBEPILOT_I18N = {
     lbl_deadband: "Dödzon (±°C innan åtgärd)",
     lbl_max_indoor_off: "Max kurvpåverkan inomhus (±K)",
     lbl_away_drop: "Sänkning vid Bortaläge (°C)",
+    lbl_draft_guard: "Vädrings- & chockfallsskydd",
+    lbl_draft_drop: "Snabbt fall som triggar (°C / 30 min)",
+    lbl_draft_hold: "Max hålltid vid vädring (min)",
+    draft_guard_tile_lbl: "Vädringsskydd",
+    draft_guard_active_val: "Aktivt",
+    draft_guard_ready_val: "Redo",
+    draft_guard_holding_prefix: "Håller",
+    draft_guard_min_left: "min kvar",
     lbl_dm_brake: "Gradminuts-broms vid övertemp",
     lbl_dm_slow_diff: "Övertemp för GM-broms (+°C)",
     lbl_dm_slow_target: "Bromsa GM till värde",
@@ -386,7 +397,7 @@ window.NIBEPILOT_I18N = {
     btn_download_diag: "Ladda ner diagnostik (bifoga i ärendet)",
     cap_title: "Det här kan NibePilot göra med din anslutning",
     cap_nibegw: "Övervakning, historik och styrning. NibePilot ändrar bara kurvjustering och varmvattenläge, max 1 K per skrivning. Kurvlutning, stopptemperaturer, min/max framledning och gradminuter ändras aldrig.",
-    cap_modbus_tcp_beta: "S-styrning (beta) är på: NibePilot får bara ändra kurvjustering S1 (register 40031), högst 1 K per skrivning, högst 6 K och 24 skrivningar per dygn. Varje skrivning kontrolleras efteråt. Tar pumpen inte värdet stängs betan av automatiskt.",
+    cap_modbus_tcp_beta: "S-styrning (beta) är på: NibePilot får bara ändra kurvjustering S1 (register 40031), högst 1 K per skrivning, högst 12 K och 36 skrivningar per dygn. Varje skrivning kontrolleras efteråt. Tar pumpen inte värdet stängs betan av automatiskt.",
     lbl_s_beta: "Testa styrning via Modbus TCP (S-beta)",
     dial_min_supply: "Min framledning S1",
     dial_min_supply_hint: "Lägsta temperatur pumpen skickar ut till värmesystemet.",
@@ -457,10 +468,18 @@ window.NIBEPILOT_I18N = {
     lbl_heater_guard_en: "Aktivera Smart Elpatronvakt (spärrar pris/prognos-boost nära tillsats)",
     lbl_heater_start_dm: "Pumpens tillsatsstart (GM)",
     lbl_heater_margin_dm: "Säkerhetsmarginal innan tillsats (GM)",
+    lbl_heater_indoor_drop_c: "Tillåten innesänkning under måltemp (°C)",
+    desc_heater_indoor_drop_c: "Håller tillbaka kurvhöjning nära elpatronen tills innetempen faktiskt fallit så här mycket under ditt mål.",
     lbl_allow_heater_c: "Tillåt tillsats vid utetemp under (°C)",
+    desc_allow_heater_c: "Reservgräns som bara används om inomhusstyrning är avstängd eller innegivare saknas.",
     lbl_heater_block_drop: "Pausa även prissänkning vid kyla / låg GM (bra för frånluft, t.ex. F730/F750)",
     desc_heater_block_drop: "Förhindrar att dyra timmar bygger upp värmeskuld som sedan triggar elpatronen vid återhämtning.",
     lbl_heater_no_drop_c: "Ingen prissänkning under utetemp (°C)",
+    lbl_heater_guard_tile: "Elpatronvakt",
+    heater_guard_state_active: "Aktiv • Spärrar",
+    heater_guard_state_ready: "På • Redo",
+    heater_guard_state_off: "Av (rekommenderas)",
+    heater_guard_open_sub: "Öppna inställningar →",
 
     sec_price_title: "Elprisstyrning (separat för värme och varmvatten)",
     sec_price_enable: "Aktivera elprisstyrning",
@@ -917,6 +936,9 @@ window.NIBEPILOT_I18N = {
     desc_target_s1: "Desired indoor temperature used to calculate room compensation.",
     desc_gain_s1: "How strongly room error shifts the curve. NOTE: Concrete underfloor heating should rarely exceed 2.0.",
     desc_away_drop: "Automatic indoor setpoint setback while Away mode is active.",
+    desc_draft_guard: "Holds back sudden temperature plunges (open window, balcony door, or local cold draft near the sensor) so the pump and heater guard do not overheat radiators unnecessarily.",
+    desc_draft_drop: "Minimum rapid temperature drop within 30 minutes required to trigger the draft guard.",
+    desc_draft_hold: "Maximum duration the pre-draft reference is held before normal indoor control resumes.",
     desc_dm_brake: "Pulls degree minutes toward compressor start when fireplace or sun warms the room.",
     desc_dm_reset: "Stops heating demand immediately during strong indoor overheating.",
     desc_lookahead: "How many hours ahead the forecast is evaluated (floor 5–8h, radiators 3–4h).",
@@ -1142,6 +1164,14 @@ window.NIBEPILOT_I18N = {
     lbl_deadband: "Deadband (±°C before action)",
     lbl_max_indoor_off: "Max indoor curve impact (±K)",
     lbl_away_drop: "Away mode temperature drop (°C)",
+    lbl_draft_guard: "Draft & open-window guard",
+    lbl_draft_drop: "Rapid drop trigger (°C / 30 min)",
+    lbl_draft_hold: "Max draft hold time (min)",
+    draft_guard_tile_lbl: "Draft guard",
+    draft_guard_active_val: "Active",
+    draft_guard_ready_val: "Armed",
+    draft_guard_holding_prefix: "Holding",
+    draft_guard_min_left: "min left",
     lbl_dm_brake: "Degree minute brake on indoor overheat",
     lbl_dm_slow_diff: "Overheat threshold for DM brake (+°C)",
     lbl_dm_slow_target: "Brake DM toward value",
@@ -1174,7 +1204,7 @@ window.NIBEPILOT_I18N = {
     btn_download_diag: "Download diagnostics (attach to the issue)",
     cap_title: "What NibePilot can do with your connection",
     cap_nibegw: "Monitoring, history and control. NibePilot only changes the curve offset and hot water mode, at most 1 K per write. Curve slope, stop temperatures, min/max supply and degree minutes are never changed.",
-    cap_modbus_tcp_beta: "S-series control (beta) is on: NibePilot may only change curve offset S1 (register 40031), at most 1 K per write, at most 6 K and 24 writes per day. Every write is checked afterwards; if the pump does not take the value, the beta switches itself off.",
+    cap_modbus_tcp_beta: "S-series control (beta) is on: NibePilot may only change curve offset S1 (register 40031), at most 1 K per write, at most 12 K and 36 writes per day. Every write is checked afterwards; if the pump does not take the value, the beta switches itself off.",
     lbl_s_beta: "Test control via Modbus TCP (S beta)",
     dial_min_supply: "Min supply S1",
     dial_min_supply_hint: "Lowest temperature the pump sends to the heating system.",
@@ -1245,10 +1275,18 @@ window.NIBEPILOT_I18N = {
     lbl_heater_guard_en: "Enable Smart Heater Guard (blocks price/weather boost near backup heat)",
     lbl_heater_start_dm: "Pump aux heater start (DM)",
     lbl_heater_margin_dm: "Safety margin before aux heater (DM)",
+    lbl_heater_indoor_drop_c: "Allowed indoor drop below target (°C)",
+    desc_heater_indoor_drop_c: "Holds back curve boosts near the aux heater until indoor temperature drops this far below target.",
     lbl_allow_heater_c: "Allow aux heater below outdoor temp (°C)",
+    desc_allow_heater_c: "Fallback threshold used only when indoor control is disabled or no indoor sensor is mapped.",
     lbl_heater_block_drop: "Also pause price cuts when cold / near heater DM (great for exhaust-air F730/F750)",
     desc_heater_block_drop: "Prevents expensive hours from building up heat debt that triggers the immersion heater during recovery.",
     lbl_heater_no_drop_c: "Block price cuts below outdoor temp (°C)",
+    lbl_heater_guard_tile: "Heater Guard",
+    heater_guard_state_active: "Active • Guarding",
+    heater_guard_state_ready: "On • Ready",
+    heater_guard_state_off: "Off (recommended)",
+    heater_guard_open_sub: "Open settings →",
 
     sec_price_title: "Electricity Price Optimization (Separate Heat & HW Horizons)",
     sec_price_enable: "Enable electricity price optimization",
@@ -1625,6 +1663,13 @@ window.NIBEPILOT_HELP = {
       off: "Pumpen går enbart på utetemperatur (och ev. väder/elpris) utan att bry sig om vad innegivaren visar.",
       tip: "Tips: Sätt 'Dödzon' på ca 0.2 °C så slipper pumpen reagera på pyttesmå svängningar."
     },
+    "indoor.draft_guard_enabled": {
+      title: "Vädrings- & chockfallsskydd",
+      what: "Skyddar både inomhusregleringen och elpatronvakten mot plötsliga lokala temperaturfall vid givaren (t.ex. öppet vädringsfönster eller öppen altandörr).",
+      on: "Dyker rumstempen snabbt inom 30 minuter (standard 0,6 °C) hålls värdet från före fallet tillfälligt (standard 45 min), eller tills tempen hämtat sig. Faller det djupt på riktigt (≥ 3 °C under mål eller ≤ 10 °C) släpper skyddet alltid direkt.",
+      off: "Inomhusregleringen använder vanligt 15-minuters medelvärde och reagerar direkt på varje nedgång.",
+      tip: "Tips: Perfekt om du har en enda innegivare i ett rum där ni vädrar ofta."
+    },
     "indoor.dm_brake_enabled": {
       title: "Gradminuts-broms vid övertemperatur",
       what: "Gradminuter är värmepumpens räkneverk för hur mycket värme huset saknar. Bromsen ser till att räkneverket inte drar iväg nedåt om det redan är varmt inne.",
@@ -1663,9 +1708,16 @@ window.NIBEPILOT_HELP = {
     "safety.heater_guard_enabled": {
       title: "Smart Elpatronvakt (Tillsatsskydd)",
       what: "Skyddar dig från att värmepumpens dyra elpatron (tillsatsvärme) råkar starta när systemet vill förvärma huset på billig el.",
-      on: "Om gradminuterna närmar sig gränsen där elpatronen normalt startar stoppas all extra kurvhöjning direkt – för elpatron drar 3–4 gånger mer el än kompressorn!",
+      on: "Spärrar alltid extra pris- och väderhöjningar nära elpatronstarten (oavsett utetemperatur), dämpar prishöjningar vid sträng kyla och håller tillbaka små innetemp-höjningar tills innetempen faktiskt fallit under din tillåtna innesänkning.",
       off: "Kurvhöjningar begränsas inte av hur nära elpatronstarten pumpen ligger.",
       tip: "Tips: Låt alltid denna vara PÅ – den räddar hela elprisbesparingen kalla dagar."
+    },
+    "safety.heater_guard_indoor_drop_c": {
+      title: "Tillåten innesänkning under måltemp",
+      what: "Bestämmer hur mycket innetempen får ligga under ditt mål innan NibePilot släpper fram kurvhöjning nära elpatronstarten.",
+      on: "Vid små avvikelser (t.ex. 0,2–0,4 °C under mål) hålls onödiga knuffar tillbaka så elpatronen inte triggas i onödan.",
+      off: "Faller huset mer än gränsen släpps inomhusregleringen fram så komforten säkras.",
+      tip: "Tips: 1,0 °C är lagom i de flesta hus – då får aldrig små svängningar dra igång elpatronen."
     },
     "price.enabled": {
       title: "Elprisoptimering",
@@ -1768,7 +1820,7 @@ window.NIBEPILOT_HELP = {
     "pump_profile.s_control_beta": {
       title: "Testa S-styrning (beta)",
       what: "Låter NibePilot styra en S-pump via Modbus TCP, men bara kurvjusteringen S1 (register 40031).",
-      on: "NibePilot får ändra kurvjusteringen S1, högst 1 K per skrivning och 6 K per dygn. Varje skrivning kontrolleras efteråt, och betan stängs av automatiskt om pumpen inte tar värdet.",
+      on: "NibePilot får ändra kurvjusteringen S1, högst 1 K per skrivning och 12 K (36 skrivningar) per dygn. Varje skrivning kontrolleras efteråt, och betan stängs av automatiskt om pumpen inte tar värdet.",
       off: "Bara övervakning. NibePilot skriver ingenting till pumpen.",
       tip: "Kör några dygn i Simulering först och jämför loggen med pumpens display. Rapportera resultatet med formuläret för S-serien på GitHub."
     },
@@ -1866,6 +1918,13 @@ window.NIBEPILOT_HELP = {
       off: "The heat pump relies solely on outdoor temperature (plus weather/price if enabled).",
       tip: "Tip: Keep a ~0.2 °C deadband so the pump ignores tiny fluctuations."
     },
+    "indoor.draft_guard_enabled": {
+      title: "Draft & Open-Window Guard",
+      what: "Protects both indoor regulation and the aux heater guard from sudden local drops near the sensor (e.g. airing out or an open patio door).",
+      on: "When temperature plunges rapidly within 30 minutes (default 0.6 °C), NibePilot holds the pre-draft temperature for up to your chosen hold time (default 45 min) or until the room recovers. Always releases immediately on deep real cold (≥ 3 °C below target or ≤ 10 °C).",
+      off: "Indoor regulation uses the normal 15-minute average and responds immediately to every drop.",
+      tip: "Tip: Great when relying on a single reference room sensor near windows or doors."
+    },
     "indoor.dm_brake_enabled": {
       title: "Degree Minute Brake",
       what: "Prevents heating demand (degree minutes) from plunging deeper if your home is already slightly warmer than target.",
@@ -1904,9 +1963,16 @@ window.NIBEPILOT_HELP = {
     "safety.heater_guard_enabled": {
       title: "Smart Auxiliary Heater Guard",
       what: "Prevents pre-heating boosts from accidentally triggering the expensive backup electric heater.",
-      on: "Blocks positive price/weather curve boosts whenever degree minutes approach the backup heater threshold.",
+      on: "Always blocks price and weather boosts near the aux heater regardless of outdoor temp, dampens cold-weather price boosts, and holds back small indoor boosts until the room drops past your allowed indoor drop.",
       off: "Curve boosts are not restricted by backup heater proximity.",
       tip: "Tip: Always keep this ON to protect your electricity savings!"
+    },
+    "safety.heater_guard_indoor_drop_c": {
+      title: "Allowed Indoor Drop Below Target",
+      what: "Sets how far indoor temperature may sit below target before indoor curve boost is allowed near the aux heater.",
+      on: "Small dips (like 0.2–0.4 °C below target) are held back so they do not trigger the aux heater unnecessarily.",
+      off: "Once indoor temp drops past this threshold, indoor heating boost passes through normally.",
+      tip: "Tip: 1.0 °C works well for most homes."
     },
     "price.enabled": {
       title: "Electricity Price Optimization",
@@ -2009,7 +2075,7 @@ window.NIBEPILOT_HELP = {
     "pump_profile.s_control_beta": {
       title: "Test S-series control (beta)",
       what: "Lets NibePilot control an S pump over Modbus TCP, but only curve offset S1 (register 40031).",
-      on: "NibePilot may change curve offset S1, at most 1 K per write and 6 K per day. Every write is checked afterwards, and the beta switches itself off if the pump does not take the value.",
+      on: "NibePilot may change curve offset S1, at most 1 K per write and 12 K (36 writes) per day. Every write is checked afterwards, and the beta switches itself off if the pump does not take the value.",
       off: "Monitoring only. NibePilot writes nothing to the pump.",
       tip: "Run a few days in Simulation first and compare the log with the pump display. Report the result with the S-series form on GitHub."
     },

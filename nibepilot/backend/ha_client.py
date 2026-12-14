@@ -167,9 +167,10 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         max_kelvin = float(safety.get("max_offset_kelvin_per_day") or 16.0)
         beta = resolve_mapping_profile(config).get("control_beta")
         if beta == "s_modbus":
-            # S-series beta: tighter caps until confirmed on real pumps.
-            max_writes = min(max_writes, 24)
-            max_kelvin = min(max_kelvin, 6.0)
+            # S-series local Modbus TCP beta: confirmed on real S-pumps;
+            # still tighter than F-series (16 K / 48) and max 1 K per write.
+            max_writes = min(max_writes, 36)
+            max_kelvin = min(max_kelvin, 12.0)
         elif beta == "myuplink":
             # v1.9.21 myUplink beta: cloud writes, tighter still.
             max_writes = min(max_writes, MYUPLINK_BETA_MAX_WRITES_PER_DAY)
@@ -484,6 +485,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     def clear_write_backoff(self) -> None:
         self._write_fail_backoff.clear()
         self._write_backoff_conn_error.clear()
+        self.foreign_changes.clear()
         self.last_write_error = None
 
     @property
