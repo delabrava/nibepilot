@@ -196,6 +196,14 @@
     return { text: `${t("sch_defrost_last")} ${when} · ${mins}`, active: false };
   };
 
+  // Text for the instant COP under the compressor, or "" to hide it:
+  // "COP 3.4", or "COP ~3.4" in the first minutes after a start.
+  NP.instantCopText = function instantCopText(tel, fmt) {
+    const v = tel ? tel.cop_instant_air : null;
+    if (v === null || v === undefined || v === "" || !Number.isFinite(Number(v))) return "";
+    return `COP ${tel.cop_instant_settling === true ? "~" : ""}${fmt(Number(v), 1)}`;
+  };
+
   NP.renderSchematic = function renderSchematic() {
     const { state, t, fmt, hwModeName, escapeHtml } = NP;
     const tel = state.telemetry || {};
@@ -240,7 +248,12 @@
       defrostEl.classList.toggle("chip-defrost", badge.active);
     }
     const typeLabel = ptype === "ground" ? t("opt_ground") : ptype === "exhaust" ? t("opt_exhaust") : t("opt_air_water");
-    document.getElementById("schematicSubtitle").textContent = `${typeLabel} • VB ΔT: ${fmt(diag.vb_delta_t, 1, " K")}${
+    const st24 = state.stats24h || {};
+    const cop24 =
+      st24.cop_available === true && st24.cop_24h !== null && st24.cop_24h !== undefined && !Number.isNaN(Number(st24.cop_24h))
+        ? ` • ${t("cop_24h")}: ${fmt(st24.cop_24h, 2)}`
+        : "";
+    document.getElementById("schematicSubtitle").textContent = `${typeLabel} • VB ΔT: ${fmt(diag.vb_delta_t, 1, " K")}${cop24}${
       ptype === "ground" && diag.kb_delta_t !== null
         ? ` • KB ΔT: ${fmt(diag.kb_delta_t, 1, " K")}${
             boreholes >= 2 && diag.kb_delta_t_2 !== null && diag.kb_delta_t_2 !== undefined
@@ -258,6 +271,10 @@
         : isRunning
         ? t("sch_cpr_on")
         : t("sch_cpr_off");
+
+    // Instant COP from the air side (F730/F750), shown under the
+    // compressor while it runs; "~" while it settles after a start.
+    const copLine = NP.instantCopText(tel, fmt);
 
     const emitterTitle =
       emitterType === "floor"
@@ -425,7 +442,10 @@
           <rect x="14" y="146" width="148" height="146" rx="10" fill="url(#nibeXrayGrad)" stroke="#334155" stroke-width="1.5" />
           <text x="88" y="164" text-anchor="middle" fill="#cbd5e1" font-size="12" font-weight="600">${escapeHtml(t("sch_compressor"))}</text>
           <rect x="42" y="171" width="92" height="48" rx="14" fill="#0b1220" stroke="${cprColor}" stroke-width="2.5" />
-          <text x="88" y="203" text-anchor="middle" fill="${cprColor}" font-size="20" font-weight="800">${escapeHtml(cprText)}</text>
+          ${copLine
+            ? `<text x="88" y="197" text-anchor="middle" fill="${cprColor}" font-size="18" font-weight="800">${escapeHtml(cprText)}</text>
+          <text x="88" y="213" text-anchor="middle" fill="#cbd5e1" font-size="11.5" font-weight="700"><title>${escapeHtml(t("sch_cop_instant_tip"))}</title>${escapeHtml(copLine)}</text>`
+            : `<text x="88" y="203" text-anchor="middle" fill="${cprColor}" font-size="20" font-weight="800">${escapeHtml(cprText)}</text>`}
 
           <rect x="22" y="229" width="132" height="52" rx="9" fill="#0b1220" stroke="${heaterKw > 0.1 ? "#ef4444" : "#283750"}" stroke-width="1.3" />
           <text x="88" y="247" text-anchor="middle" fill="#cbd5e1" font-size="11.5" font-weight="600">${escapeHtml(t("sch_aux_heater"))}</text>

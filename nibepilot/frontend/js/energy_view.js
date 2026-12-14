@@ -122,6 +122,11 @@
             .replace("{elec}", fmt(w.elec_kwh, 0))
         );
       }
+      // Fork (F730/F750): heating and hot water apart.
+      if (w.heating || w.hot_water) {
+        const part = (p) => (p && isNum(p.cop) ? fmt(p.cop, 1) : "—");
+        subs.push(t("cop_split").replace("{heat}", part(w.heating)).replace("{hw}", part(w.hot_water)));
+      }
       if (w.complete === false && total > 0) {
         subs.push(t("win_measured_days").replace("{measured}", String(measured)).replace("{total}", String(total)));
       }
@@ -183,7 +188,8 @@
         });
       copGrid.innerHTML = hasCop
         ? `<div class="energy-win-group-label">${escapeHtml(t("cop_windows_title"))}</div>
-          <div class="energy-win-grid">${ENERGY_WINDOWS.map(([key, lbl]) => copWindowCardHtml(lbl, copWins[key])).join("")}</div>`
+          <div class="energy-win-grid">${relevantWindows(copWins).map(([key, lbl]) => copWindowCardHtml(lbl, copWins[key])).join("")}</div>
+          <div class="energy-win-note">${escapeHtml(t("cop_counter_note"))}</div>`
         : "";
     }
 

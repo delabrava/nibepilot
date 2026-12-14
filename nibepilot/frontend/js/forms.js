@@ -241,6 +241,12 @@
       "alarm_class1": "Class 1 alarm (S-series, 32196)",
       "defrosting": "Defrosting EB100-EP14 (S-series, 31820)",
       "defrosting_time": "Defrosting time (F730/F750, 43066)",
+      "compressor_power": "Compressor input power (F730/F750, COP)",
+      "air_flow": "BS1 Air flow (F730/F750, COP)",
+      "heat_energy_cpr": "Heat from compressor, heating (F730/F750, COP)",
+      "heat_energy_hw_cpr": "Heat from compressor, hot water (F730/F750, COP)",
+      "compressor_energy_total": "Compressor energy total (F730/F750, COP)",
+      "compressor_energy_hw": "Compressor energy hot water (F730/F750, COP)",
       "room_sensor_use_s1": "Nibe room sensor control S1",
       "room_sensor_factor_s1": "Nibe room sensor factor S1",
       "room_sensor_use_s2": "Nibe room sensor control S2",
@@ -269,6 +275,8 @@
 
     // v1.9.22: compressor log rows (health check) exist for F-series via NibeGW.
     const fGw = effSeries !== "s_series" && connType === "nibegw";
+    // COP registers (43141, 40050, 44306/44308, 43144/43305) exist on F730/F750.
+    const copModel = fGw && ["f730", "f750"].includes(String(prof.model_id || "").toLowerCase());
     const defs = [
       // Category 1: Temperature Sensors
       ["temps", "outdoor_temp", withHint("outdoor_temp", "BT1 Utetemperatur"), true],
@@ -335,6 +343,12 @@
       ["pumps", "alarm_class1", withHint("alarm_class1", "Larm klass 1 (S-serien, 32196)", req("valfri, skiljer larm från meddelanden", "optional, tells alarms from notices")), effSeries === "s_series" || connType !== "nibegw" || mapped("alarm_class1")],
       ["pumps", "defrosting", withHint("defrosting", "Avfrostning EB100-EP14 (S-serien, 31820)", req("valfri, kod 221 under avfrostning är inget larm", "optional, code 221 during defrost is not an alarm")), effSeries === "s_series" || connType !== "nibegw" || mapped("defrosting")],
       ["pumps", "defrosting_time", withHint("defrosting_time", "Avfrostningstid (F730/F750, 43066)", req("valfri, visar pågående avfrostning i flödesdiagrammet", "optional, shows an ongoing defrost in the flow diagram")), fGw || mapped("defrosting_time")],
+      ["pumps", "compressor_power", withHint("compressor_power", "Kompressorns ineffekt (F730/F750)", req("valfri, momentan COP i flödesdiagrammet", "optional, instant COP in the flow diagram")), copModel || mapped("compressor_power")],
+      ["pumps", "air_flow", withHint("air_flow", "BS1 Luftflöde (F730/F750)", req("valfri, momentan COP i flödesdiagrammet", "optional, instant COP in the flow diagram")), copModel || mapped("air_flow")],
+      ["pumps", "heat_energy_cpr", withHint("heat_energy_cpr", "Värmemängd kompressor, värme (F730/F750)", req("valfri, COP över tid", "optional, COP over time")), copModel || mapped("heat_energy_cpr")],
+      ["pumps", "heat_energy_hw_cpr", withHint("heat_energy_hw_cpr", "Värmemängd kompressor, varmvatten (F730/F750)", req("valfri, COP över tid", "optional, COP over time")), copModel || mapped("heat_energy_hw_cpr")],
+      ["pumps", "compressor_energy_total", withHint("compressor_energy_total", "Kompressorns elenergi totalt (F730/F750)", req("valfri, COP över tid", "optional, COP over time")), copModel || mapped("compressor_energy_total")],
+      ["pumps", "compressor_energy_hw", withHint("compressor_energy_hw", "Kompressorns elenergi varmvatten (F730/F750)", req("valfri, COP över tid", "optional, COP over time")), copModel || mapped("compressor_energy_hw")],
       ["pumps", "room_sensor_use_s1", withHint("room_sensor_use_s1", "Nibe rumsgivarstyrning S1", t("lbl_opt_nibe_not_temp")), true],
       ["pumps", "room_sensor_factor_s1", withHint("room_sensor_factor_s1", "Nibe rumsgivarfaktor S1", t("lbl_opt_nibe_not_temp")), true],
       ["pumps", "room_sensor_use_s2", withHint("room_sensor_use_s2", "Nibe rumsgivarstyrning S2", t("lbl_opt_nibe_not_temp") + " · " + req("kräver klimatsystem 2", "requires climate system 2")), systemsCount >= 2 || mapped("room_sensor_use_s2")],

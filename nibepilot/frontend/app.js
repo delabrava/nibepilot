@@ -1928,10 +1928,17 @@
     // (cop_available true and a measured value). Otherwise the tile is
     // omitted silently; no warning, no placeholder.
     if (st.cop_available === true && st.cop_24h !== null && st.cop_24h !== undefined && !Number.isNaN(Number(st.cop_24h))) {
+      // Fork (F730/F750): heating / hot-water split when the counters give it.
+      const d = st.cop_24h_detail || {};
+      const part = (p) => (p && p.cop !== null && p.cop !== undefined ? fmt(p.cop, 1) : "—");
+      const split =
+        d.heating || d.hot_water
+          ? t("cop_split").replace("{heat}", part(d.heating)).replace("{hw}", part(d.hot_water))
+          : "";
       items.push({
         label: t("cop_24h"),
         val: fmt(st.cop_24h, 2),
-        sub: t("cop_24h_sub"),
+        sub: split || t("cop_24h_sub"),
       });
     }
 
