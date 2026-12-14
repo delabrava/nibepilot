@@ -304,6 +304,14 @@ _NIBEGW_DISCOVERY_RULES: Dict[str, List[str]] = {
     # 43066 "Defrosting time" (s) on F730/F750 (yozik04/nibe f730_f750.json).
     # Register number only: on SMO 40 the same number is "Activate".
     "defrosting_time": [r"^sensor\..*(?<![0-9])43066(?![0-9])"],
+    # COP on F730/F750 (yozik04/nibe f730_f750.json): register numbers
+    # only, since words like "power" or "energy" match many entities.
+    "compressor_power": [r"^sensor\..*(?<![0-9])43141(?![0-9])"],
+    "air_flow": [r"^sensor\..*(?<![0-9])40050(?![0-9])"],
+    "heat_energy_cpr": [r"^sensor\..*(?<![0-9])44308(?![0-9])"],
+    "heat_energy_hw_cpr": [r"^sensor\..*(?<![0-9])44306(?![0-9])"],
+    "compressor_energy_total": [r"^sensor\..*(?<![0-9])43144(?![0-9])"],
+    "compressor_energy_hw": [r"^sensor\..*(?<![0-9])43305(?![0-9])"],
     "rmu40_sensor_s1": [r"^number\..*(10060|rmu.*s1|rmu.*1.*temp)"],
     "rmu40_sensor_s2": [r"^number\..*(10160|rmu.*s2|rmu.*2.*temp)"],
     "rmu40_sensor_s3": [r"^number\..*(10260|rmu.*s3|rmu.*3.*temp)"],
@@ -538,6 +546,12 @@ _SENSOR_ONLY_DISCOVERY_KEYS = {
     "heater_power",
     "priority_mode",
     "defrosting_time",
+    "compressor_power",
+    "air_flow",
+    "heat_energy_cpr",
+    "heat_energy_hw_cpr",
+    "compressor_energy_total",
+    "compressor_energy_hw",
     "house_power_sensor",
     "pump_power_sensor",
     "pump_power_sensor_2",

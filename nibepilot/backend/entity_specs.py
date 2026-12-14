@@ -367,6 +367,70 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         exclude_pattern=r"time.?to|tid.?till|until|kvar|remaining|interval|manuell|manual|activate|aktivera",
         verified_registers={"f_series": ("43066",)},
     ),
+    # COP on F730/F750 (NibeGW, yozik04/nibe f730_f750.json). Read only,
+    # display only: nothing here ever steers the pump.
+    # 43141 "compr. in power" (kW): the compressor's electrical input now.
+    "compressor_power": _spec(
+        access="read",
+        domains=("sensor",),
+        semantic_kind="compressor_power",
+        expected_units=POWER_UNITS,
+        forbidden_units=NON_POWER_UNITS,
+        forbidden_device_classes=("temperature", "frequency", "energy", "humidity", "carbon_dioxide", "monetary"),
+        value_range=(0.0, 20000.0),
+        exclude_pattern=r"mean|medel|average|kwh|43375",
+        verified_registers={"f_series": ("43141",)},
+    ),
+    # 40050 "EB100-BS1 Air flow" (m3/h).
+    "air_flow": _spec(
+        access="read",
+        domains=("sensor",),
+        semantic_kind="air_flow",
+        forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "%", "h", "s", "a"),
+        forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary", "current"),
+        value_range=(0.0, 2000.0),
+        exclude_pattern=r"unfiltered|ofiltrerad|adjusted|justerad|40051|41026|ref",
+        verified_registers={"f_series": ("40050",)},
+    ),
+    # Cumulative counters (kWh). Heat: 44308 "Heat Meter - Heat Cpr EP14",
+    # 44306 "Heat Meter - HW Cpr EP14". Electricity: 43144 "Compr. energy
+    # total", 43305 "Compr. energy HW".
+    "heat_energy_cpr": _spec(
+        access="read",
+        domains=("sensor",),
+        semantic_kind="energy_counter",
+        forbidden_units=NON_DM_UNITS - {"wh", "kwh"},
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES - {"energy"},
+        value_range=(0.0, 10_000_000.0),
+        verified_registers={"f_series": ("44308",)},
+    ),
+    "heat_energy_hw_cpr": _spec(
+        access="read",
+        domains=("sensor",),
+        semantic_kind="energy_counter",
+        forbidden_units=NON_DM_UNITS - {"wh", "kwh"},
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES - {"energy"},
+        value_range=(0.0, 10_000_000.0),
+        verified_registers={"f_series": ("44306",)},
+    ),
+    "compressor_energy_total": _spec(
+        access="read",
+        domains=("sensor",),
+        semantic_kind="energy_counter",
+        forbidden_units=NON_DM_UNITS - {"wh", "kwh"},
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES - {"energy"},
+        value_range=(0.0, 10_000_000.0),
+        verified_registers={"f_series": ("43144",)},
+    ),
+    "compressor_energy_hw": _spec(
+        access="read",
+        domains=("sensor",),
+        semantic_kind="energy_counter",
+        forbidden_units=NON_DM_UNITS - {"wh", "kwh"},
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES - {"energy"},
+        value_range=(0.0, 10_000_000.0),
+        verified_registers={"f_series": ("43305",)},
+    ),
 
     # Writable control registers
     "curve_offset_s1": _spec(
@@ -832,6 +896,9 @@ OPTIONAL_ENTITY_KEYS: FrozenSet[str] = frozenset({
     "pump_operating_mode",              # v1.9.22, F-series 47137, read only
     "compressor_starts_total", "compressor_hours_total", "compressor_hours_hw",  # v1.9.22 health
     "hot_gas_temp", "suction_gas_temp", "condenser_out_temp",
+    "compressor_power", "air_flow",           # F730/F750 COP, read only
+    "heat_energy_cpr", "heat_energy_hw_cpr",
+    "compressor_energy_total", "compressor_energy_hw",
 })
 
 
@@ -1106,6 +1173,14 @@ def validate_entity_candidate(
 
     if kind == "compressor_freq" and strict_semantic:
         return bool(dc == "frequency" or unit == "hz" or re.search(r"freq|frekvens|hz|43136|41778", text)), "lacks Hz metadata"
+
+    if kind == "energy_counter":
+        if not (unit in ("kwh", "wh", "mwh") or dc == "energy"):
+            return False, "lacks energy unit (kWh)"
+
+    if kind == "air_flow":
+        if not (re.search(r"m.?3|m³", unit) or re.search(r"air.?flow|luftfl", text)):
+            return False, "lacks m3/h unit or air-flow wording"
 
     if kind == "defrosting_time":
         if not (unit in ("s", "sec") or dc == "duration" or re.search(r"defrost|avfrost", text)):
@@ -1414,6 +1489,12 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "suction_gas_temp": ("40022", "44061"),
     "condenser_out_temp": ("40017", "44058"),
     "defrosting_time": ("43066",),
+    "compressor_power": ("43141",),
+    "air_flow": ("40050",),
+    "heat_energy_cpr": ("44308",),
+    "heat_energy_hw_cpr": ("44306",),
+    "compressor_energy_total": ("43144",),
+    "compressor_energy_hw": ("43305",),
     "rmu40_sensor_s1": ("10060",),
     "rmu40_sensor_s2": ("10160",),
     "rmu40_sensor_s3": ("10260",),

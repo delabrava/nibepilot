@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.cop import ENERGY_COUNTER_KEYS as _ENERGY_COUNTER_KEYS
 from backend.entity_specs import (
     ENTITY_SPECS,
     resolve_mapping_profile,
@@ -200,6 +201,12 @@ class TelemetryMixin:
             "suction_gas_temp",
             "condenser_out_temp",
             "defrosting_time",
+            "compressor_power",
+            "air_flow",
+            "heat_energy_cpr",
+            "heat_energy_hw_cpr",
+            "compressor_energy_total",
+            "compressor_energy_hw",
         ]
         alias_out = {
             "co2_sensor": "co2_ppm",
@@ -272,6 +279,18 @@ class TelemetryMixin:
                 unit_hp = str((by_id[eid].get("attributes") or {}).get("unit_of_measurement", "")).strip().lower()
                 if unit_hp == "w" or (unit_hp != "kw" and abs(parsed_v) > 60.0):
                     parsed_v = round(parsed_v / 1000.0, 2)
+            if k == "compressor_power" and parsed_v is not None and eid and eid in by_id:
+                # 43141 is kW in the nibe library; accept a W sensor too.
+                unit_cp = str((by_id[eid].get("attributes") or {}).get("unit_of_measurement", "")).strip().lower()
+                if unit_cp == "w":
+                    parsed_v = round(parsed_v / 1000.0, 3)
+            if k in _ENERGY_COUNTER_KEYS and parsed_v is not None and eid and eid in by_id:
+                # COP counters are kWh; scale a Wh or MWh sensor to kWh.
+                unit_en = str((by_id[eid].get("attributes") or {}).get("unit_of_measurement", "")).strip().lower()
+                if unit_en == "wh":
+                    parsed_v = parsed_v / 1000.0
+                elif unit_en == "mwh":
+                    parsed_v = parsed_v * 1000.0
             if eid and eid in by_id:
                 parsed_v, err_v = validate_runtime_entity_value(k, by_id[eid], parsed_v)
                 if err_v:

@@ -14,6 +14,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from backend.cop import COP_COUNTER_COLUMNS, split_cop
 from backend.tz_util import local_dt
 
 
@@ -185,6 +186,17 @@ class HistoryStore:
                     ended INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS idx_defrost_start ON defrost_log(start_ts DESC);
+                CREATE TABLE IF NOT EXISTS cop_counter_samples (
+                    ts REAL PRIMARY KEY,
+                    heat_cpr REAL, heat_hw REAL, elec_total REAL, elec_hw REAL
+                );
+                CREATE TABLE IF NOT EXISTS cop_counter_daily (
+                    day TEXT PRIMARY KEY,
+                    heat_cpr_min REAL, heat_cpr_max REAL,
+                    heat_hw_min REAL, heat_hw_max REAL,
+                    elec_total_min REAL, elec_total_max REAL,
+                    elec_hw_min REAL, elec_hw_max REAL
+                );
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(telemetry)").fetchall()}
@@ -608,6 +620,10 @@ class HistoryStore:
             self._record_compressor(telemetry, now, tz_name)
         except Exception:  # pragma: no cover - health data must never break sampling
             pass
+        try:
+            self._record_cop_counters(telemetry, now, tz_name)
+        except Exception:  # pragma: no cover - COP data must never break sampling
+            pass
 
         # E2 (v1.9.13): detect aux-heater start/stop transitions
         # (heater_power 0 -> >0.1 kW and back) and log them to the decision
@@ -737,6 +753,141 @@ class HistoryStore:
                     "UPDATE compressor_daily SET hot_gas_max = MAX(COALESCE(hot_gas_max, ?), ?) WHERE day = ?",
                     (hot, hot, day),
                 )
+
+    def _record_cop_counters(self, tel: Dict[str, Any], now: float, tz_name: Optional[str]) -> None:
+        """COP counters (F730/F750, kWh): one row per sample for the rolling
+        24 h value (kept 8 days), and per-day min/max for longer periods."""
+        vals: Dict[str, Optional[float]] = {}
+        for key, col in COP_COUNTER_COLUMNS.items():
+            try:
+                v: Optional[float] = float(tel.get(key))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                v = None
+            vals[col] = v if (v is not None and v == v and v >= 0.0) else None
+        if all(v is None for v in vals.values()):
+            return
+        cols = list(COP_COUNTER_COLUMNS.values())
+        day = local_dt(now, tz_name).strftime("%Y-%m-%d")
+        with self._conn_ctx() as conn:
+            conn.execute(
+                f"INSERT OR REPLACE INTO cop_counter_samples (ts, {', '.join(cols)}) VALUES (?, ?, ?, ?, ?)",
+                (now, *(vals[c] for c in cols)),
+            )
+            conn.execute("DELETE FROM cop_counter_samples WHERE ts < ?", (now - 8 * 86400,))
+            conn.execute("INSERT OR IGNORE INTO cop_counter_daily (day) VALUES (?)", (day,))
+            for col in cols:
+                val = vals[col]
+                if val is not None:
+                    conn.execute(
+                        f"UPDATE cop_counter_daily SET {col}_min = MIN(COALESCE({col}_min, ?), ?), "
+                        f"{col}_max = MAX(COALESCE({col}_max, ?), ?) WHERE day = ?",
+                        (val, val, val, val, day),
+                    )
+
+    def cop_24h(self, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        """COP over the last 24 hours from the counter samples: the newest
+        value minus the oldest one in the period, per counter. Adds
+        ``hours``, the time the samples cover. None without samples."""
+        now = time.time() if now is None else float(now)
+        cols = list(COP_COUNTER_COLUMNS.values())
+        deltas: Dict[str, Optional[float]] = {}
+        span = 0.0
+        with self._conn_ctx() as conn:
+            for col in cols:
+                first = conn.execute(
+                    f"SELECT ts, {col} AS v FROM cop_counter_samples WHERE ts >= ? AND {col} IS NOT NULL ORDER BY ts ASC LIMIT 1",
+                    (now - 86400.0,),
+                ).fetchone()
+                last = conn.execute(
+                    f"SELECT ts, {col} AS v FROM cop_counter_samples WHERE ts >= ? AND {col} IS NOT NULL ORDER BY ts DESC LIMIT 1",
+                    (now - 86400.0,),
+                ).fetchone()
+                if first is None or last is None or float(last["v"]) < float(first["v"]):
+                    deltas[col] = None
+                    continue
+                deltas[col] = float(last["v"]) - float(first["v"])
+                if col == "elec_total":
+                    span = float(last["ts"]) - float(first["ts"])
+        if any(v is None for v in deltas.values()):
+            return None
+        out = split_cop(deltas)
+        out["hours"] = round(span / 3600.0, 1)
+        return out
+
+    def cop_day_deltas(self) -> List[Dict[str, Any]]:
+        """Per-day counter deltas (kWh), oldest first. A day's delta is its
+        max minus the previous stored day's max (or its own min), so energy
+        across midnight is not lost; a counter that went back gives None."""
+        cols = list(COP_COUNTER_COLUMNS.values())
+        with self._conn_ctx() as conn:
+            rows = [dict(r) for r in conn.execute("SELECT * FROM cop_counter_daily ORDER BY day ASC").fetchall()]
+        out: List[Dict[str, Any]] = []
+        prev: Optional[Dict[str, Any]] = None
+        for r in rows:
+            item: Dict[str, Any] = {"day": r["day"]}
+            for col in cols:
+                hi, lo = r.get(f"{col}_max"), r.get(f"{col}_min")
+                base = prev.get(f"{col}_max") if prev and prev.get(f"{col}_max") is not None else lo
+                item[col] = (hi - base) if (hi is not None and base is not None and hi >= base) else None
+            out.append(item)
+            prev = r
+        return out
+
+    def get_cop_windows(self, tz_name: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        """COP per window (7/30/180/365 days, today included), in the same
+        shape as get_kwh_windows plus cop, heat_kwh, elec_kwh and a
+        heating / hot_water split. ``kwh`` is the heat delivered (heating
+        + hot water). A day counts as measured when all four counters have
+        a delta; no cost is known."""
+        today = local_dt(time.time(), tz_name).date()
+        by_day = {d["day"]: d for d in self.cop_day_deltas()}
+        cols = list(COP_COUNTER_COLUMNS.values())
+
+        def _aggregate(back_from: int, total: int) -> Dict[str, Any]:
+            measured = 0
+            sums: Dict[str, Optional[float]] = {c: 0.0 for c in cols}
+            for back in range(back_from, back_from + total):
+                d = by_day.get((today - timedelta(days=back)).strftime("%Y-%m-%d"))
+                if not d or any(d.get(c) is None for c in cols):
+                    continue
+                measured += 1
+                for c in cols:
+                    sums[c] = float(sums[c] or 0.0) + float(d[c])
+            if not measured:
+                sums = {c: None for c in cols}
+            res = split_cop(sums)
+            res["days_measured"] = measured
+            res["complete"] = measured == total
+            return res
+
+        out: Dict[str, Dict[str, Any]] = {}
+        for label, total in _KWH_WINDOWS:
+            cur = _aggregate(0, total)
+            prev = _aggregate(total, total)
+            cur_kwh, prev_kwh = cur["heat_kwh"], prev["heat_kwh"]
+            out[label] = {
+                "kwh": cur_kwh,
+                "days_measured": cur["days_measured"],
+                "days_total": total,
+                "complete": cur["complete"],
+                "cost_sek": None,
+                "cost_complete": False,
+                "prev_kwh": prev_kwh,
+                "prev_cost_sek": None,
+                "prev_days_measured": prev["days_measured"],
+                "prev_complete": prev["complete"],
+                "diff_kwh": round(cur_kwh - prev_kwh, 1) if (cur_kwh is not None and prev_kwh is not None) else None,
+                "diff_cost_sek": None,
+                "diff_pct": round((cur_kwh - prev_kwh) / prev_kwh * 100.0, 1)
+                if (cur_kwh is not None and prev_kwh is not None and prev_kwh != 0) else None,
+                "cop": cur["cop"],
+                "heat_kwh": cur_kwh,
+                "elec_kwh": cur["elec_kwh"],
+                "heating": cur["heating"],
+                "hot_water": cur["hot_water"],
+                "prev_cop": prev["cop"],
+            }
+        return out
 
     def track_defrost(self, tel: Dict[str, Any], now: Optional[float] = None) -> Dict[str, Optional[float]]:
         """Log defrosts from 43066 "Defrosting time" (F730/F750, seconds

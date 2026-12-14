@@ -25,6 +25,7 @@ if str(_APP_ROOT) not in sys.path:
     sys.path.insert(0, str(_APP_ROOT))
 
 from backend.config_store import DEFAULT_CONFIG, ConfigStore
+from backend.cop import InstantCopTracker, counters_mapped
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.explain import explain_cycle
@@ -106,6 +107,8 @@ class NibePilotApp:
         # to the validator until one full cycle succeeds).
         self._write_retry_pending: bool = False
         self._last_stale_block_sig: str = ""
+        # Instant air-side COP (F730/F750, display only).
+        self._cop_tracker = InstantCopTracker()
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -407,6 +410,11 @@ class NibePilotApp:
                 telemetry.update(self.history_store.track_defrost(telemetry))
             except Exception:  # pragma: no cover - defrost log must never break the cycle
                 logger.exception("Defrost log failed")
+            try:
+                # Instant COP from the air side (F730/F750, display only).
+                telemetry.update(self._cop_tracker.update(telemetry, time.time()))
+            except Exception:  # pragma: no cover - COP must never break the cycle
+                logger.exception("Instant COP failed")
             self.latest_telemetry = telemetry
             self.latest_evaluation = evaluation
             self._last_cycle_ts = time.time()
@@ -619,9 +627,21 @@ class NibePilotApp:
         # cost_sek/prev/diff fields follow the same partial-cost rules
         # as the kWh windows. Do NOT change this shape without updating
         # the frontend card and the contract test.
+        #
+        # Fork (F730/F750): the pump's own counters give the energy COP
+        # once all four are mapped (heat 44308/44306, compressor energy
+        # 43144/43305); see backend/cop.py. cop_24h is the rolling 24 h
+        # value from the counter samples, cop_24h_detail its heating /
+        # hot-water split. Without the counters everything stays None.
         stats["cop_available"] = cop_available(cfg)
         stats["cop_24h"] = None
+        stats["cop_24h_detail"] = None
         stats["cop_windows"] = None
+        if stats["cop_available"] and counters_mapped(cfg):
+            detail = self.history_store.cop_24h()
+            stats["cop_24h_detail"] = detail
+            stats["cop_24h"] = detail.get("cop") if detail else None
+            stats["cop_windows"] = self.history_store.get_cop_windows(tz_name)
         stats["heater_kwh_windows"] = _windows("heater_kwh", heater_mapped, counter_since or None)
         stats["house_kwh_windows"] = _windows("house_kwh", house_mapped, compare_since)
         stats["pump_kwh_windows"] = _windows("pump_kwh", pump_mapped, compare_since)

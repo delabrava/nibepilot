@@ -6,6 +6,8 @@ import copy
 import re
 from typing import Any, Dict, List, Optional
 
+from backend.cop import counters_mapped
+
 
 PUMP_MODELS: List[Dict[str, Any]] = [
     # --- Bergvärme F-serie ---
@@ -435,6 +437,12 @@ _NIBEGW_HINTS: Dict[str, str] = {
     "suction_gas_temp": "40022 BT17",
     "condenser_out_temp": "40017 BT12",
     "defrosting_time": "43066",
+    "compressor_power": "43141",
+    "air_flow": "40050 BS1",
+    "heat_energy_cpr": "44308",
+    "heat_energy_hw_cpr": "44306",
+    "compressor_energy_total": "43144",
+    "compressor_energy_hw": "43305",
     "hotwater_demand_mode": "47041",
     "hotwater_temp_lux": "48132",
     "hotwater_period": "47134",
@@ -821,7 +829,13 @@ def cop_available(config: Optional[Dict[str, Any]]) -> bool:
     heat AND its electrical input is available (mapped pump power
     sensor, or the pump's own measurement). False everywhere in
     1.9.13 — see COP_HEAT_MODELS — so the frontend hides COP silently.
+    Also True when the F730/F750 COP counters are mapped (fork).
     """
+    # F730/F750 (fork): the pump's own heat and compressor-energy
+    # counters (44308/44306/43144/43305) give the energy COP directly,
+    # without an external meter, once all four are mapped.
+    if counters_mapped(config):
+        return True
     prof = (config or {}).get("pump_profile") or {}
     mid = str(prof.get("model_id") or "").strip().lower()
     if mid not in COP_HEAT_MODELS:
