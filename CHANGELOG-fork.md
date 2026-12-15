@@ -20,6 +20,24 @@ Köra testerna:
 python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py
 ```
 
+## Versionsnummer
+
+Forken har en fjärde siffra efter upstreams version, så att Home Assistant
+ser en ny version när forken ändras:
+
+- Upstream `1.9.33` + forkens ändringar blir `1.9.33.1`, nästa ändring i
+  forken `1.9.33.2` och så vidare.
+- Vid synk med en ny upstream-version börjar räknaren om: upstream `1.9.34`
+  blir `1.9.34.1` i forken.
+- Versionen står bara i `nibepilot/config.yaml` (`version:`). Backend läser
+  den därifrån och visar den i `/api/health`.
+- Använd inte `1.9.33-fork.1`. Home Assistant tolkar det som en förhandsversion
+  som är *äldre* än `1.9.33` och erbjuder ingen uppdatering.
+
+| Version | Datum | Innehåll |
+|---|---|---|
+| 1.9.33.1 | 2026-12-15 | Upstream 1.9.33 + F750 BT61/BT62, export/import, avfrostning och COP |
+
 ---
 
 ## 1. F750: fram- och returledning från BT61/BT62

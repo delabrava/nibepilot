@@ -1,5 +1,9 @@
 # Changelog – NibePilot
 
+## 1.9.33.1 (2026-12-15) — Fork delabrava: F750, export/import, avfrostning och COP
+
+- Bygger på upstream 1.9.33. Forkens ändringar: fram- och returledning från BT61/BT62 på F750, export och import av inställningar, avfrostningsbricka (43066) och COP. Detaljer i `CHANGELOG-fork.md` i repots rot.
+
 ## 1.9.33 (2026-12-14) — Fix för fryst givare (last_reported), tydligare failsafe-logg, S1256 register 40063 och F370 myUplink
 
 - **Fryst/föråldrad givare läser `last_reported` (`ha_telemetry.py`):** Kontrollerar nu senaste giltiga tidsstämpel bland HA:s `last_reported`, `last_updated` och `last_changed`. När en ute- eller rumsgivare står helt stilla i flera timmar uppdaterar HA `last_reported` utan att ändra `last_updated` — tidigare flaggade NibePilot det felaktigt som en fryst givare efter 150 minuter och återgick till `0,0`.
