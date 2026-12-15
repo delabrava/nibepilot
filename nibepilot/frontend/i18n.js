@@ -145,7 +145,8 @@ window.NIBEPILOT_I18N = {
     desc_heater_guard: "Hindrar prognos- och prishöjningar från att starta dyr elpatron i onödan.",
     desc_min_comfort: "Säkerhetsgolv: värmer alltid upp vattnet om BT7 sjunker under denna gräns.",
     desc_vvai_learn: "Registrerar verkliga tapp på BT6 och filtrerar bort standby-avkylning.",
-    desc_vvai_price: "Lägger uppvärmningen på de 2 billigaste timmarna före varje inlärd duschtopp.",
+    desc_vvai_cycle: "Välj 2 veckor vid olika vanor varannan vecka (t.ex. skift, hemmajobb eller barn varannan vecka).",
+    desc_vvai_price: "Lägger uppvärmningen på den eller de billigaste timmarna före varje inlärd duschtopp.",
     desc_vvai_rate: "Inlärningshastighet: 1–2 Långsam • 4–6 Balanserad • 8–10 Snabb anpassning.",
     desc_auto_lux: "Triggar Tillfällig Lyx direkt vid snabb tömning/badkar eller låg topptemp.",
     desc_rmu_enable: "Avstängd som standard. Slå bara på om din pump saknar fysisk RMU-40 och du vill spegla innegivaren.",
@@ -189,7 +190,7 @@ window.NIBEPILOT_I18N = {
 
     intro_hw_title: "Smart Varmvatten & VV-AI",
     intro_hw_sub: "Optimera varmvattenladdningen efter hushållets verkliga duschvanor och dygnets lägsta elpris – alltid med ett tryggt komfortgolv.",
-    sub_hw_card: "Välj mellan självlärande VV-AI (168h) eller 5 fasta elprisnivåer.",
+    sub_hw_card: "Välj mellan självlärande VV-AI (1 eller 2 veckor) eller 5 fasta elprisnivåer.",
     sec_hw_status_title: "Varmvattenstatus & Inlärda Duschtoppar",
     sub_hw_status_card: "Realtidsbild av beredaren (BT7/BT6) och vad VV-AI har lärt sig hittills.",
     sub_fan_card: "Anpassar frånluftsfläkten automatiskt efter luftkvalitet (CO₂), badrumsfukt och sträng kyla.",
@@ -533,13 +534,17 @@ window.NIBEPILOT_I18N = {
     lbl_price_indoor_floor: "Tillåten innesänkning under måltemp (°C)",
     lbl_price_fast_start: "Snabbstart av kompressor i billiga timmar (GM)",
 
-    sec_hw_title: "Smart Varmvatten (VV-AI 168h & NibePi Prisnivåer)",
+    sec_hw_title: "Smart Varmvatten (VV-AI & Elprisnivåer)",
     sec_hw_enable: "Aktivera varmvattenstyrning",
     lbl_hw_strategy: "Varmvattenstrategi",
-    opt_hw_vvai: "VV-AI (Självlärande 168h profil + billigaste timmar före duschtopp)",
+    opt_hw_vvai: "VV-AI (Självlärande profil + billigaste timme före duschtopp)",
     opt_hw_price_levels: "Elprisnivåer (5 steg: Mycket billigt → Mycket dyrt)",
     lbl_vvai_learn_en: "VV-AI: Lär in förbrukningsmönster på BT6 automatiskt",
-    lbl_vvai_use_price: "VV-AI: Välj de 2 billigaste elpristimmarna före varje duschtopp",
+    lbl_vvai_bg_learn: "VV-AI: Samla in mönster (BT6) i bakgrunden samtidigt som elprisnivåer styr",
+    lbl_vvai_cycle_weeks: "VV-AI Inlärningscykel",
+    opt_vvai_cycle_1w: "1 vecka (168 h) – samma varje vecka",
+    opt_vvai_cycle_2w: "2 veckor (336 h) – udda & jämn vecka",
+    lbl_vvai_use_price: "VV-AI: Välj den eller de billigaste elpristimmarna före varje duschtopp",
     lbl_vvai_rate: "VV-AI Inlärningshastighet & daglig avklingning (1–10 %)",
     lbl_vvai_min_drop: "VV-AI Minsta BT6-tapp att bokföra (°C)",
     lbl_vvai_price_win: "VV-AI Sökfönster elpris före duschtopp (timmar)",
@@ -559,7 +564,7 @@ window.NIBEPILOT_I18N = {
     lbl_hw_lvl_exp: "VV-läge vid DYRT elpris",
     lbl_hw_lvl_vexp: "VV-läge vid MYCKET DYRT elpris",
     btn_reset_vvai: "Nollställ inlärd VV-AI-profil",
-    vvai_reset_toast: "VV-AI 168h-profilen är nollställd!",
+    vvai_reset_toast: "VV-AI-profilen är nollställd!",
 
     sec_fan_title: "Ventilation & Fläktstyrning (Frånluft / FLM)",
     sec_fan_enable: "Aktivera automatisk fläktstyrning",
@@ -770,7 +775,7 @@ window.NIBEPILOT_I18N = {
     hw_comfort_floor: "Komfortgolv",
     hw_target_temp: "Måltemp",
     hw_active_control: "Aktiv styrning",
-    hw_strategy_vvai: "Strategi: VV-AI 168h",
+    hw_strategy_vvai: "Strategi: VV-AI",
     hw_strategy_price: "Strategi: 5 Elprisnivåer",
     ent_indoor_s1: "Inomhusgivare S1 (sensor.*)",
     ent_indoor_s2: "Inomhusgivare S2 (sensor.* · kräver klimatsystem 2)",
@@ -955,7 +960,8 @@ window.NIBEPILOT_I18N = {
     desc_heater_guard: "Prevents weather/price pre-heat boosts from triggering the expensive electric backup heater.",
     desc_min_comfort: "Comfort failsafe: always heats hot water if BT7 top drops below this floor.",
     desc_vvai_learn: "Records real showers on BT6 while filtering out slow standby tank cooling.",
-    desc_vvai_price: "Schedules hot water charging on the 2 cheapest consecutive hours before each learned peak.",
+    desc_vvai_cycle: "Choose 2 weeks for alternating every-other-week routines (e.g. shift work, remote weeks, or family schedules).",
+    desc_vvai_price: "Schedules hot water charging on the cheapest hour(s) before each learned peak.",
     desc_vvai_rate: "Learning speed: 1–2 Slow • 4–6 Balanced • 8–10 Fast adaptation.",
     desc_auto_lux: "Triggers Temporary Luxury immediately during heavy bath draws or low top temp.",
     desc_rmu_enable: "Disabled by default. Enable only if you lack a physical RMU-40 and want to mirror your room sensor.",
@@ -999,7 +1005,7 @@ window.NIBEPILOT_I18N = {
 
     intro_hw_title: "Smart Hot Water & VV-AI",
     intro_hw_sub: "Optimize hot water charging around your household's learned shower habits and lowest electricity prices.",
-    sub_hw_card: "Choose between self-learning VV-AI (168h) or 5 electricity price levels.",
+    sub_hw_card: "Choose between self-learning VV-AI (1 or 2 weeks) or 5 electricity price levels.",
     sec_hw_status_title: "Hot Water Status & Learned Shower Peaks",
     sub_hw_status_card: "Live cylinder temperatures (BT7/BT6) and learned weekly usage peaks.",
     sub_fan_card: "Adapts exhaust fan speed automatically to CO₂, bathroom humidity, and severe cold.",
@@ -1343,13 +1349,17 @@ window.NIBEPILOT_I18N = {
     lbl_price_indoor_floor: "Allowed indoor deviation below target (°C)",
     lbl_price_fast_start: "Fast-start compressor during cheap price valleys (DM)",
 
-    sec_hw_title: "Smart Hot Water (VV-AI 168h & NibePi Price Levels)",
+    sec_hw_title: "Smart Hot Water (VV-AI & Price Levels)",
     sec_hw_enable: "Enable smart hot water control",
     lbl_hw_strategy: "Hot water strategy",
-    opt_hw_vvai: "VV-AI (Self-learning 168h profile + cheapest hours before peaks)",
+    opt_hw_vvai: "VV-AI (Self-learning profile + cheapest hour before peaks)",
     opt_hw_price_levels: "Electricity Price Levels (5 levels: Very Cheap → Very Expensive)",
     lbl_vvai_learn_en: "VV-AI: Automatically learn usage pattern from BT6",
-    lbl_vvai_use_price: "VV-AI: Pick the 2 cheapest consecutive hours before each usage peak",
+    lbl_vvai_bg_learn: "VV-AI: Learn usage pattern (BT6) in the background while price levels control HW",
+    lbl_vvai_cycle_weeks: "VV-AI Learning Cycle",
+    opt_vvai_cycle_1w: "1 week (168 h) – same every week",
+    opt_vvai_cycle_2w: "2 weeks (336 h) – odd & even weeks",
+    lbl_vvai_use_price: "VV-AI: Pick the cheapest hour(s) before each usage peak",
     lbl_vvai_rate: "VV-AI Learning & daily decay rate (1–10 %)",
     lbl_vvai_min_drop: "VV-AI Minimum BT6 drop to record (°C)",
     lbl_vvai_price_win: "VV-AI Price lookback window before peak (hours)",
@@ -1369,7 +1379,7 @@ window.NIBEPILOT_I18N = {
     lbl_hw_lvl_exp: "HW mode when EXPENSIVE",
     lbl_hw_lvl_vexp: "HW mode when VERY EXPENSIVE",
     btn_reset_vvai: "Reset Learned VV-AI Profile",
-    vvai_reset_toast: "VV-AI 168h profile has been reset!",
+    vvai_reset_toast: "VV-AI profile has been reset!",
 
     sec_fan_title: "Ventilation & Fan Control (Exhaust Air / FLM)",
     sec_fan_enable: "Enable automatic fan speed control",
@@ -1580,7 +1590,7 @@ window.NIBEPILOT_I18N = {
     hw_comfort_floor: "Comfort floor",
     hw_target_temp: "Target temp",
     hw_active_control: "Active control",
-    hw_strategy_vvai: "Strategy: VV-AI 168h",
+    hw_strategy_vvai: "Strategy: VV-AI",
     hw_strategy_price: "Strategy: 5 price levels",
     ent_indoor_s1: "Indoor sensor S1 (sensor.*)",
     ent_indoor_s2: "Indoor sensor S2 (sensor.* · requires climate system 2)",
@@ -1765,19 +1775,26 @@ window.NIBEPILOT_HELP = {
       what: "Styr när och hur varmt varmvattenberedaren ska laddas för att spara el utan att någon i familjen får en kalldusch.",
       on: "Styr varmvattnet antingen med självlärande VV-AI eller efter elprisets 5 nivåer – alltid med lägsta komforttemperatur som trygghetsgolv.",
       off: "NibePilot rör inte varmvattnet alls – pumpen sköter varmvattnet helt enligt sin egen meny.",
-      tip: "Tips: I 36h- och 168h-graferna på startsidan ser du exakt när varmvattnet planeras laddas."
+      tip: "Tips: I 36h-schemat och VV-AI-grafen ser du exakt när varmvattnet planeras laddas."
     },
     "hotwater.vv_ai_learning_enabled": {
-      title: "VV-AI Självlärning (168h veckoprofil)",
+      title: "VV-AI Självlärning (168h / 336h profil)",
       what: "Lär sig automatiskt vilka tider och veckodagar ert hushåll brukar duscha eller använda varmvatten genom att läsa av givaren BT6.",
-      on: "Bygger upp en 7-dagars profil där verkliga duschar registreras medan pumpens egen laddning och långsam avsvalning filtreras bort.",
+      on: "Bygger upp en 1-veckas (168 h) eller 2-veckors udda/jämn (336 h) profil där verkliga duschar registreras medan laddning och stilleståndsförlust filtreras bort. Fungerar även i bakgrunden när Elprisnivåer styr.",
       off: "Profilen slutar lära sig nya vanor och ligger kvar på det som redan lärts in.",
-      tip: "Tips: Låt den vara PÅ – ändrar familjen vanor klingar gamla tider av mjukt av sig själva!"
+      tip: "Tips: Låt den vara PÅ – välj 2 veckor (udda/jämn) om hushållet har olika behov varannan vecka!"
+    },
+    "hotwater.vv_ai_cycle_weeks": {
+      title: "VV-AI Inlärningscykel (1 eller 2 veckor)",
+      what: "Väljer om VV-AI ska spara en gemensam veckoprofil (168 h) eller separata profiler för jämna och udda veckor (336 h).",
+      on: "Med 2 veckor hålls jämna och udda veckor helt åtskilda vid olika vanor varannan vecka (t.ex. skiftarbete, hemmajobb eller barn varannan vecka) så den lugnare veckan varken laddar i onödan eller suddar ut den mer aktiva veckans profil.",
+      off: "1 vecka passar hushåll med samma veckorutin året om.",
+      tip: "Tips: VV-AI samlar alltid in en komplett cykel (168 h eller 336 h) med elprisstyrning/Normalläge som trygg fallback innan den tar över automatiskt."
     },
     "hotwater.vv_ai_use_price": {
       title: "VV-AI Elprisval före duschtopp",
       what: "Kombinerar hushållets duschvanor med elpriset så att vattnet värms precis när elen är billigast timmarna INNAN ni ska duscha.",
-      on: "Tittar t.ex. 7 timmar bakåt från morgonduschen och väljer de 2 sammanhängande billigaste timmarna för att värma beredaren.",
+      on: "Tittar t.ex. 7 timmar bakåt från duschen och väljer den eller de billigaste sammanhängande timmarna (enligt vald uppvärmningslängd) för att värma beredaren.",
       off: "Värmer alltid varmvattnet direkt timmarna före den inlärda duschtoppen oavsett elpris.",
       tip: "Tips: De utvalda timmarna syns som klargröna staplar i VV-AI-grafen på startsidan."
     },
@@ -2020,19 +2037,26 @@ window.NIBEPILOT_HELP = {
       what: "Optimizes when hot water is heated to cut costs while guaranteeing comfort.",
       on: "Controls hot water via VV-AI or 5-step price levels with a strict minimum comfort floor.",
       off: "Leaves hot water completely untouched under the pump's own internal settings.",
-      tip: "Tip: Check the 36h and 168h charts on the front page to see planned hot water modes."
+      tip: "Tip: Check the 36h schedule and VV-AI chart to see planned hot water charging."
     },
     "hotwater.vv_ai_learning_enabled": {
-      title: "VV-AI Self-Learning (168h Profile)",
+      title: "VV-AI Self-Learning (168h / 336h Profile)",
       what: "Learns which hours of each weekday your household uses hot water by monitoring sensor BT6.",
-      on: "Records real showers while automatically ignoring pump charging plunges and slow standby heat loss.",
+      on: "Builds a 1-week (168h) or 2-week even/odd (336h) profile while filtering out pump charging plunges and standby cooling. Also collects data in the background while Price Levels control HW.",
       off: "Pauses new learning while keeping your existing profile.",
-      tip: "Tip: Leave ON so the schedule adapts naturally if your routine changes."
+      tip: "Tip: Leave ON — choose 2 weeks (odd/even) if household occupancy alternates every other week."
+    },
+    "hotwater.vv_ai_cycle_weeks": {
+      title: "VV-AI Learning Cycle (1 or 2 weeks)",
+      what: "Chooses whether VV-AI maintains one shared weekly profile (168h) or separate even and odd ISO week profiles (336h).",
+      on: "With 2 weeks, even and odd weeks stay completely isolated for alternating every-other-week routines (e.g. shift work, remote-work rotations, or family schedules) so quieter weeks neither trigger unnecessary charges nor overwrite active weeks.",
+      off: "1 week fits households with the same routine every week.",
+      tip: "Tip: VV-AI always collects a full cycle (168h or 336h) using price-level/Normal fallback before taking over automatically."
     },
     "hotwater.vv_ai_use_price": {
       title: "VV-AI Pre-Peak Price Selection",
-      what: "Picks the 2 cheapest consecutive electricity hours in the window right before your learned shower peak.",
-      on: "Shifts hot water charging to the cheapest hours ahead of morning/evening showers.",
+      what: "Picks the cheapest consecutive electricity hour(s) in the window right before your learned shower peak.",
+      on: "Shifts hot water charging to the cheapest hour(s) ahead of morning/evening showers.",
       off: "Heats immediately before the peak regardless of electricity price.",
       tip: "Tip: Selected cheap hours light up bright green in the VV-AI chart."
     },

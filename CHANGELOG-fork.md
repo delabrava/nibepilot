@@ -37,6 +37,7 @@ ser en ny version när forken ändras:
 | Version | Datum | Innehåll |
 |---|---|---|
 | 1.9.33.1 | 2026-12-15 | Upstream 1.9.33 + F750 BT61/BT62, export/import, avfrostning och COP |
+| 1.9.36.1 | 2026-12-15 | Synk med upstream 1.9.36 (VV-AI-förbättringar, skydd för trådbunden utegivare, borttagna döda GM-reglage). Inga ändringar i forkens funktioner |
 
 ---
 

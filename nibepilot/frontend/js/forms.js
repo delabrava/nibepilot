@@ -75,7 +75,7 @@
       </div>`;
   }
 
-  function selectField(path, labelKey, val, options) {
+  function selectField(path, labelKey, val, options, descKey = "") {
     const { t, escapeHtml } = NP;
     const optsHtml = options
       .map(
@@ -83,9 +83,13 @@
           `<option value="${escapeHtml(ov)}" ${String(val) === String(ov) ? "selected" : ""}>${escapeHtml(ol)}</option>`
       )
       .join("");
+    const labelHtml = descKey
+      ? `<span class="toggle-label-wrap"><label>${escapeHtml(t(labelKey))}</label><button type="button" class="help-badge" data-help-key="${escapeHtml(path)}" title="?">?</button></span>`
+      : `<label>${escapeHtml(t(labelKey))}</label>`;
     return `
       <div class="field">
-        <label>${escapeHtml(t(labelKey))}</label>
+        ${labelHtml}
+        ${descKey ? `<div class="field-desc">${escapeHtml(t(descKey))}</div>` : ""}
         <select data-cfg-str="${escapeHtml(path)}">${optsHtml}</select>
       </div>`;
   }
@@ -311,7 +315,6 @@
       ["writes", "min_supply_s1_write", withHint("min_supply_s1_write", "Min framledning S1"), true],
       ["writes", "max_supply_s1_write", withHint("max_supply_s1_write", "Max framledning S1"), true],
       ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme", req("valfri; läses, NibePilot stänger aldrig av den", "optional; read, NibePilot never turns it off")), true],
-      ["writes", "degree_minutes_write", withHint("degree_minutes_write", "Gradminuter (skrivbar)"), true],
       ["writes", "fan_speed_mode", withHint("fan_speed_mode", "Fläktläge", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("fan_speed_mode")],
       ["writes", "rmu40_sensor_s1", withHint("rmu40_sensor_s1", "Virtuell RMU-40 S1", req("kräver RMU-40 aktiverad", "requires RMU-40 enabled")), rmuEnabled || mapped("rmu40_sensor_s1")],
       ["writes", "rmu40_sensor_s2", withHint("rmu40_sensor_s2", "Virtuell RMU-40 S2", req("kräver RMU-40 aktiverad + klimatsystem 2", "requires RMU-40 enabled + climate system 2")), (rmuEnabled && systemsCount >= 2) || mapped("rmu40_sensor_s2")],
@@ -323,8 +326,8 @@
       [
         "pumps",
         "dm_start_heating",
-        withHint("dm_start_heating", "Start kompressor GM", req("valfri · kräver on/off-kompressor eller snabbstart", "optional · requires on/off compressor or fast start")),
-        cprType === "on_off" || Boolean(c.price && c.price.fast_start_dm_enabled) || Boolean((c.entities && c.entities.dm_start_heating || "").trim()),
+        withHint("dm_start_heating", "Start kompressor GM", req("valfri · kräver on/off-kompressor", "optional · requires on/off compressor")),
+        cprType === "on_off" || Boolean((c.entities && c.entities.dm_start_heating || "").trim()),
       ],
       ["pumps", "supply_pump_speed", withHint("supply_pump_speed", "GP1 Värmebärarpump %"), true],
       ["pumps", "brine_pump_speed", withHint("brine_pump_speed", "GP2 Köldbärarpump %", req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_pump_speed")],
@@ -709,21 +712,6 @@
             sliderField("indoor.draft_hold_min", "lbl_draft_hold", c.indoor.draft_hold_min ?? 45, 15, 120, 5, " min", false, "desc_draft_hold"),
           "desc_draft_guard"
         ) +
-        subFeatureBox(
-          "indoor.dm_brake_enabled",
-          "lbl_dm_brake",
-          c.indoor.dm_brake_enabled,
-          sliderField("indoor.dm_slow_diff_c", "lbl_dm_slow_diff", c.indoor.dm_slow_diff_c, 0.1, 2.0, 0.1, " °C", true) +
-            sliderField("indoor.dm_slow_target", "lbl_dm_slow_target", c.indoor.dm_slow_target, -150, 0, 5, " GM"),
-          "desc_dm_brake"
-        ) +
-        subFeatureBox(
-          "indoor.dm_reset_enabled",
-          "lbl_dm_reset",
-          c.indoor.dm_reset_enabled,
-          sliderField("indoor.dm_stop_diff_c", "lbl_dm_stop_diff", c.indoor.dm_stop_diff_c, 0.3, 3.0, 0.1, " °C", true),
-          "desc_dm_reset"
-        ) +
         advSection(
           "indoor_adv",
           `<div class="slider-stack">` +
@@ -862,7 +850,6 @@
           sliderField("price.min_indoor_offset_c", "lbl_price_indoor_floor", c.price.min_indoor_offset_c ?? -0.5, -3.0, 1.0, 0.1, " °C", true),
           "desc_price_indoor_guard"
         ) +
-        toggleField("price.fast_start_dm_enabled", "lbl_price_fast_start", c.price.fast_start_dm_enabled, false, "desc_price_fast_start") +
         toggleField("price.include_vat", "lbl_inc_vat", c.price.include_vat, false) +
         advSection(
           "price_adv",
@@ -948,6 +935,16 @@
             ["vv_ai", t("opt_hw_vvai")],
             ["price_levels", t("opt_hw_price_levels")],
           ]) +
+          selectField(
+            "hotwater.vv_ai_cycle_weeks",
+            "lbl_vvai_cycle_weeks",
+            String(c.hotwater.vv_ai_cycle_weeks ?? 1),
+            [
+              ["1", t("opt_vvai_cycle_1w")],
+              ["2", t("opt_vvai_cycle_2w")],
+            ],
+            "desc_vvai_cycle"
+          ) +
           `</div>` +
           toggleField("hotwater.vv_ai_learning_enabled", "lbl_vvai_learn_en", c.hotwater.vv_ai_learning_enabled, false, "desc_vvai_learn") +
           toggleField("hotwater.vv_ai_use_price", "lbl_vvai_use_price", c.hotwater.vv_ai_use_price, false, "desc_vvai_price") +
@@ -964,7 +961,7 @@
               sliderField("hotwater.vv_ai_learning_rate", "lbl_vvai_rate", c.hotwater.vv_ai_learning_rate ?? 10, 1, 10, 1, " %", false, "desc_vvai_rate") +
               sliderField("hotwater.vv_ai_min_drop_c", "lbl_vvai_min_drop", c.hotwater.vv_ai_min_drop_c ?? 3.0, 1, 10, 0.5, " °C") +
               sliderField("hotwater.vv_ai_price_window_hours", "lbl_vvai_price_win", c.hotwater.vv_ai_price_window_hours ?? 7, 2, 16, 1, " h") +
-              sliderField("hotwater.vv_ai_preheat_hours", "lbl_vvai_preheat", c.hotwater.vv_ai_preheat_hours ?? 2, 1, 6, 1, " h") +
+              sliderField("hotwater.vv_ai_preheat_hours", "lbl_vvai_preheat", c.hotwater.vv_ai_preheat_hours ?? 1, 1, 6, 1, " h") +
               sliderField("hotwater.vv_ai_peak_threshold_c", "lbl_vvai_peak_thr", c.hotwater.vv_ai_peak_threshold_c ?? 3.0, 1, 10, 0.5, " °C") +
               `</div>` +
               `<button type="button" class="btn" id="btnResetVvAi">${escapeHtml(t("btn_reset_vvai"))}</button>`
@@ -987,7 +984,16 @@
           `<div class="slider-stack">` +
           sliderField("hotwater.min_comfort_temp_c", "lbl_min_comfort", c.hotwater.min_comfort_temp_c ?? 42.0, 35, 50, 1, " °C", false, "desc_min_comfort") +
           `</div>` +
-          showerGuardBox;
+          showerGuardBox +
+          `<div class="info-box-section" style="margin-top: 10px;">` +
+          toggleField("hotwater.vv_ai_learning_enabled", "lbl_vvai_bg_learn", c.hotwater.vv_ai_learning_enabled, false, "desc_vvai_learn") +
+          (c.hotwater.vv_ai_learning_enabled
+            ? selectField("hotwater.vv_ai_cycle_weeks", "lbl_vvai_cycle_weeks", String(c.hotwater.vv_ai_cycle_weeks ?? 1), [
+                ["1", t("opt_vvai_cycle_1w")],
+                ["2", t("opt_vvai_cycle_2w")],
+              ])
+            : "") +
+          `</div>`;
       }
     }
     document.getElementById("formHotwater").innerHTML =
@@ -1292,7 +1298,12 @@
     });
     document.querySelectorAll("[data-cfg-str]").forEach((el) => {
       const v = el.value.trim();
-      if (el.dataset.cfgStr === "safety.offset_step" || el.dataset.cfgStr === "pump_profile.climate_systems" || el.dataset.cfgStr === "pump_profile.boreholes") {
+      if (
+        el.dataset.cfgStr === "safety.offset_step" ||
+        el.dataset.cfgStr === "pump_profile.climate_systems" ||
+        el.dataset.cfgStr === "pump_profile.boreholes" ||
+        el.dataset.cfgStr === "hotwater.vv_ai_cycle_weeks"
+      ) {
         setDeep(patch, el.dataset.cfgStr, Number(v));
       } else {
         setDeep(patch, el.dataset.cfgStr, v);

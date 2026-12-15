@@ -543,9 +543,9 @@
     });
 
     const MASTER_CASCADES = {
-      "indoor.enabled": ["indoor.draft_guard_enabled", "indoor.dm_brake_enabled", "indoor.dm_reset_enabled"],
+      "indoor.enabled": ["indoor.draft_guard_enabled"],
       "weather.enabled": ["weather.wind_enabled", "weather.sun_enabled"],
-      "price.enabled": ["price.include_vat", "price.min_indoor_guard_enabled", "price.fast_start_dm_enabled"],
+      "price.enabled": ["price.include_vat", "price.min_indoor_guard_enabled"],
       "hotwater.enabled": [
         "hotwater.vv_ai_learning_enabled",
         "hotwater.vv_ai_use_price",
@@ -625,6 +625,7 @@
               "pump_profile.climate_systems",
               "pump_profile.boreholes",
               "hotwater.strategy",
+              "hotwater.vv_ai_cycle_weeks",
               "price.source",
               "price.pricing_mode",
               "weather.source",
@@ -1726,26 +1727,55 @@
           <div class="kpi-box">
             <div class="kpi-label">${state.lang === "en" ? "24h Hot Water Runtime" : "VV-drifttid senaste 24h"}</div>
             <div class="kpi-value">${escapeHtml(fmt(state.stats24h && state.stats24h.hotwater_hours_24h, 1, " h"))}</div>
-            <div class="kpi-sub">${hwCfg.strategy === "vv_ai" ? t("hw_strategy_vvai") : t("hw_strategy_price")}</div>
+            <div class="kpi-sub">${hwCfg.strategy === "vv_ai" ? `${t("hw_strategy_vvai")} (${Number(hwCfg.vv_ai_cycle_weeks) === 2 ? "336 h" : "168 h"})` : t("hw_strategy_price")}</div>
           </div>
         </div>
         ${reason ? `<div class="info-box-section" style="margin-top: 0;">${escapeHtml(reason)}</div>` : ""}
       `;
     }
 
-    // 2. Unified VV-AI 7-Day Human-Readable Schedule + 168h Chart (Only shown when strategy == "vv_ai"!)
+    // 2. Unified VV-AI 7-Day Human-Readable Schedule + 168h Chart
+    // Shown when strategy == "vv_ai" OR background learning is active under "price_levels".
     const vvaiCard = document.getElementById("chartCardVvAi");
     const dayGrid = document.getElementById("vvAiDayCardsGrid");
     const previewPill = document.getElementById("vvAiPreviewPill");
     const hwEnabled = Boolean(c.hotwater && c.hotwater.enabled);
     const isVvAi = !c.hotwater || (c.hotwater.strategy || "vv_ai") === "vv_ai";
+    const learnEnabled = Boolean(c.hotwater && c.hotwater.vv_ai_learning_enabled);
+    const showVvAiCard = isVvAi || learnEnabled;
+    const vvai = ev.vv_ai || {};
+    const isEnLang = state.lang === "en";
+    const obsH = Number(vvai.observed_hours ?? 0);
+    const reqH = Number(vvai.required_observed_hours ?? ((c.hotwater && Number(c.hotwater.vv_ai_cycle_weeks) === 2) ? 336 : 168));
+    const warmupComplete = vvai.warmup_complete !== false;
+    const cycleWeeks = Number(vvai.cycle_weeks ?? (c.hotwater && c.hotwater.vv_ai_cycle_weeks) ?? 1);
+    const isoWk = vvai.active_iso_week || "";
+    const parityLabel =
+      vvai.active_week_parity === "even"
+        ? (isEnLang ? "Even week" : "Jämn vecka")
+        : (isEnLang ? "Odd week" : "Udda vecka");
+
     if (vvaiCard) {
-      vvaiCard.style.display = isVvAi ? "block" : "none";
+      vvaiCard.style.display = showVvAiCard ? "block" : "none";
       vvaiCard.classList.toggle("vvai-preview-dim", !hwEnabled);
     }
     if (previewPill) {
-      previewPill.style.display = !hwEnabled ? "inline-block" : "none";
-      previewPill.textContent = t("vv_preview_off");
+      let pillText = "";
+      if (!hwEnabled) {
+        pillText = t("vv_preview_off");
+      } else if (!isVvAi && learnEnabled) {
+        pillText = isEnLang
+          ? `Background learning ${obsH}/${reqH} h · Price levels active`
+          : `Bakgrundsinlärning ${obsH}/${reqH} h · Elprisnivåer styr`;
+      } else if (!warmupComplete) {
+        pillText = isEnLang
+          ? `Learning ${obsH}/${reqH} h · Price fallback active`
+          : `Inlärning ${obsH}/${reqH} h · Prisstyrd fallback aktiv`;
+      } else if (cycleWeeks === 2) {
+        pillText = `${parityLabel}${isoWk ? ` · v.${isoWk}` : ""}`;
+      }
+      previewPill.style.display = pillText ? "inline-block" : "none";
+      previewPill.textContent = pillText;
     }
 
     function formatContiguousHourRanges(hoursArr) {
@@ -1769,8 +1799,7 @@
         .join(", ");
     }
 
-    if (isVvAi && dayGrid) {
-      const vvai = ev.vv_ai || {};
+    if (showVvAiCard && dayGrid) {
       const wk = vvai.weekly_chart || [];
       const curHow = Number(vvai.current_hour_of_week ?? 0);
       const curDay = Math.floor(curHow / 24);
@@ -1779,12 +1808,38 @@
           ? ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
           : ["Måndag", "Tisdag", "Onsdag", "Torsdag", "Fredag", "Lördag", "Söndag"];
 
+      const statusNotes = [];
+      if (cycleWeeks === 2) {
+        const evenObs = Number(vvai.observed_even_hours ?? 0);
+        const oddObs = Number(vvai.observed_odd_hours ?? 0);
+        statusNotes.push(
+          isEnLang
+            ? `Showing ${parityLabel}${isoWk ? ` (W${isoWk})` : ""} · Even: ${evenObs}/168 h · Odd: ${oddObs}/168 h`
+            : `Visar ${parityLabel}${isoWk ? ` (v.${isoWk})` : ""} · Jämn: ${evenObs}/168 h · Udda: ${oddObs}/168 h`
+        );
+      }
+      if (!isVvAi && learnEnabled) {
+        statusNotes.push(
+          isEnLang
+            ? `Collecting VV-AI data (${obsH}/${reqH} h) in the background while Electricity Price Levels control hot water.`
+            : `Samlar in VV-AI-data (${obsH}/${reqH} h) i bakgrunden medan Elprisnivåer styr varmvattnet.`
+        );
+      } else if (!warmupComplete) {
+        statusNotes.push(
+          isEnLang
+            ? `Learning in progress (${obsH}/${reqH} h observed) – VV-AI activates after a full cycle; price-level fallback active until then.`
+            : `Inlärning pågår (${obsH}/${reqH} h observerade) – VV-AI tar över efter hel cykel; prisstyrd fallback är aktiv tills dess.`
+        );
+      }
       // v1.9.23: while VV-AI has not learnt any draw yet, one line says
       // so instead of an empty "usual shower" row on every day card.
       const anyPeak = wk.some((s) => Number(s.profile_drop_c || 0) >= 1.5);
-      let cardsHtml = anyPeak
-        ? ""
-        : `<div class="vvai-learning-note" style="grid-column: 1 / -1;">${escapeHtml(t("vv_learning_note"))}</div>`;
+      let cardsHtml = "";
+      if (statusNotes.length) {
+        cardsHtml += `<div class="vvai-learning-note" style="grid-column: 1 / -1;">${escapeHtml(statusNotes.join(" · "))}</div>`;
+      } else if (!anyPeak) {
+        cardsHtml += `<div class="vvai-learning-note" style="grid-column: 1 / -1;">${escapeHtml(t("vv_learning_note"))}</div>`;
+      }
       for (let d = 0; d < 7; d++) {
         const slice = wk.slice(d * 24, (d + 1) * 24);
         const totalDrop = slice.reduce((acc, s) => acc + Number(s.profile_drop_c || 0), 0);
@@ -2124,12 +2179,19 @@
     const pr = ev.price || {};
     const tot = comb.offset_s1 !== undefined ? comb.offset_s1 : 0;
     const isEn = state.lang === "en";
+    const writeBlocked = Boolean(ev.write_blocked);
+    const actualOff = tel.current_offset_s1 !== null && tel.current_offset_s1 !== undefined ? Number(tel.current_offset_s1) : null;
+    const shownCurve = writeBlocked && actualOff !== null ? actualOff : tot;
+    const blockedNote =
+      writeBlocked && actualOff !== null && Math.abs(actualOff - tot) >= 0.05
+        ? ` (${isEn ? "blocked, target" : "blockerad, önskad"} ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K)`
+        : (writeBlocked ? ` (${isEn ? "blocked" : "blockerad"})` : "");
     const priceBit =
       pr.current_price !== null && pr.current_price !== undefined
         ? `${isEn ? "Price" : "Elpris"} ${fmt(pr.current_price, 2)} kr/kWh`
         : "";
     const shortParts = [
-      `${isEn ? "Curve" : "Kurva"} ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K`,
+      `${isEn ? "Curve" : "Kurva"} ${shownCurve >= 0 ? "+" : ""}${fmt(shownCurve, 1)} K${blockedNote}`,
       priceBit,
       `${t("lbl_hw_chip")} ${hwModeName(hw.demand_mode || "normal")}`,
     ].filter(Boolean);
@@ -2164,6 +2226,9 @@
       chipsHtml += `<span class="chip">${escapeHtml(t("lbl_price_part"))}: ${pri >= 0 ? "+" : ""}${fmt(pri, 1)}</span>`;
     }
     chipsHtml += `<span class="chip chip-total">${escapeHtml(t("lbl_total_offset"))}: ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K</span>`;
+    if (writeBlocked) {
+      chipsHtml += `<span class="chip chip-guard" style="border-color: var(--red, #ff453a); color: var(--red, #ff453a);">⛔ ${escapeHtml(isEn ? "Writes blocked" : "Skrivning blockerad")}</span>`;
+    }
     const systemsCount = Math.max(1, Math.min(4, Number(prof.climate_systems || 1)));
     for (let z = 2; z <= systemsCount; z++) {
       const zOff = comb[`offset_s${z}`];

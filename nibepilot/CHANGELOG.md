@@ -1,5 +1,35 @@
 # Changelog – NibePilot
 
+## 1.9.36.1 (2026-12-15) — Fork delabrava: synk med upstream 1.9.36
+
+- Bygger på upstream 1.9.36 (1.9.34–1.9.36 nedan, bl.a. borttagna döda GM-reglage). Forkens ändringar är oförändrade: fram- och returledning från BT61/BT62 på F750, export och import av inställningar, avfrostningsbricka (43066) och COP. Detaljer i `CHANGELOG-fork.md` i repots rot.
+
+## 1.9.36 (2026-12-15) — Skydd för trådbunden utegivare, ärlig status vid blockerad skrivning, VV-Lyx-spärr mot Larm 163 & städning av GM-reglage
+
+- **Trådbunden utegivare (BT1) & Nibe-rumsgivare (`BT50`/`RMU`) fryser inte längre styrningen när pumpen lever (`ha_telemetry.py`):** Om `outdoor_temp` (eller en trådbunden `BT50`/`RMU`-rumsgivare) har ett giltigt numeriskt värde som står helt stilla i mer än `150 min` utan ny `last_reported`, samtidigt som övrig trådbunden telemetri från värmepumpen (`BT2`, `BT3`, `DM`, `BT7`/`BT6`, kompressor m.m.) uppdateras färskt, flaggas givaren inte längre som fryst. Verkligt döda batterigivare i rum eller tappad pumpanslutning (`unavailable`/`unknown`/alla pumpgivare gamla) fortsätter alltid att utlösa skyddet.
+- **Ärlig kurvjustering & tydlig spärrindikator när skrivningar blockeras (`explain.py`, `main.py`, `history_store.py`, `app.js`):** När `SafetyValidator` blockerar skrivning (t.ex. vid larm eller fryst givare) visar översikten och historiken nu pumpens **verkliga** uppmätta kurvjustering (t.ex. `+1,0 K`) tillsammans med `⛔ Skrivning blockerad` och önskat värde (`önskat: +4,0 K`), i stället för att felaktigt visa önskat värde som aktivt i pumpen.
+- **Stoppar onödig `Lyx`-laddning som kan ge högtemp-larm 163 (`ctl_hotwater.py`):** Under VV-AI:s insamling/oinlärd-fallback begränsas prisstyrningen nu till högst **Normal** (aldrig **Lyx**), och i strategin **Elprisnivåer** hoppas **Lyx** över automatiskt (`→ Normal`) när varmvattentempen (`BT7`) redan ligger på eller över normalstopp (`stop_temp_normal_c`).
+- **Tar bort döda GM-skrivreglage från gränssnittet (`forms.js`, `app.js`, fixar #51):** Tar bort de tre reglagen för gradminutsskrivning (`dm_brake_enabled`, `dm_reset_enabled`, `fast_start_dm_enabled`) och skrivfältet `degree_minutes_write` ur UI:t eftersom gradminuter aldrig skrivs sedan `1.9.15` (full bakåtkompatibilitet för befintlig `config.json` behålls).
+- **Dokumentation & tester:** Uppdaterar `docs/moduler.md` och `docs/manual.md` samt lägger till regressionstester i `tests/test_fix_1936_core_safeguards.py`.
+
+## 1.9.35 (2026-12-14) — Tydligare VV-AI-etiketter & texter för 1/2-veckorscykel och 1h-laddning
+
+- **Uppdaterar VV-AI-etiketter, beskrivningar och hjälpbrickor (`i18n.js`, `forms.js`, `app.js`, `index.html`):**
+  - Tar bort hårdkodade hänvisningar till `168h` och *"de 2 billigaste timmarna"* så rubriker, strategietiketten på statuskortet (`Strategi: VV-AI (168 h)` / `(336 h)`) och hjälptexter stämmer för både 1-veckors-, 2-veckors- och 1h-laddningsläge.
+  - Kortar ner 2-veckorsvalet i rullgardinen (`2 veckor (336 h) – udda & jämn vecka`) så texten inte klipps i mobila/smala fält och lägger till en `?`-hjälpknapp samt förklarande undertext direkt under *VV-AI Inlärningscykel*.
+
+## 1.9.34 (2026-12-14) — VV-AI: stäng Period HW vid uppnådd måltemp, 1h standardladdning, 2-veckorscykel (udda/jämn) och parallell elprisstyrning under inlärning
+
+- **Stänger `Period HW → 0` direkt när VV-AI nått måltemperaturen (`vv_ai.py`):** Tidigare stängdes bara *Tillfällig lyx* när `BT7` nådde planens måltemp, medan `Period HW = 20 min` låg kvar resten av fönstret och fick värmepumpen att ladda vidare mot övre stopptemp och starta korta efterladdningar utan vattenuttag. Nu pausas varmvattnet direkt och stängningen sparas över omstart.
+- **Slutar trigga *Tillfällig lyx* vid vanlig VV-AI-laddning & väljer `ONE TIME INCREASE` (`ctl_hotwater.py`, `ha_writes.py`):** VV-AI använder *Tillfällig lyx* enbart när planen verkligen begär **Lyx** (samt vid Duschvakt Auto-Lyx och manuell boost) — komfortgolv, *Ekonomi* och *Normal* öppnar bara `Period HW` i rätt läge. Dessutom prioriteras `"ONE TIME INCREASE"` framför `"3H"` i `ha_writes.py` vid engångshöjning på F-serien.
+- **`1 h` laddlängd som ny standard + fixad 1h-selektion (`config_store.py`, `vv_ai.py`):** Planerad uppvärmningslängd ändras från `2 h` till `1 h` och buggen där `1 h` ändå markerade två timmar rättas, så bara den enskilt billigaste timmen före varje duschtopp öppnas.
+- **Valbar 2-veckorscykel för udda & jämn vecka (`336 h`) + tvingande inlärningsspärr (`vv_ai.py`, `forms.js`, `app.js`, `diagnostics_view.js`, `i18n.js`):**
+  - Nytt val under *Varmvatten* (`hotwater.vv_ai_cycle_weeks`): **1 vecka (168 h)** eller **2 veckor (336 h, udda & jämn ISO-vecka)** för hushåll med olika vanor varannan vecka (t.ex. skiftarbete, hemmajobb eller barn varannan vecka) utan att lugna veckor raderar eller triggar den aktiva veckans laddningar.
+  - Alltid hel inlärningscykel före övertagande: spårar verkligt observerade timmar (`168 h` respektive `336 h`) och kör alltid elprisstyrning/Normalläge som trygg fallback i både realtid och 36h-schema tills cykeln är komplett, varefter VV-AI automatiskt tar över.
+  - Parallell bakgrundsinlärning när strategin **Elprisnivåer** är vald: `vv_ai_learning_enabled` och `vv_ai_cycle_weeks` visas nu även under *Elprisnivåer* så VV-AI kan samla data i bakgrunden medan 5-stegs prisnivåerna styr.
+  - Diagnostikbrickan och VV-AI-kortet visar nu verklig observerad inlärningsprogress (`X / 168 h` eller `X / 336 h`) och aktiv jämn/udda vecka.
+- **Tester & dokumentation:** Uppdaterar `docs/moduler.md` och `docs/manual.md`, uppdaterar relevanta integrations-/replay-tester samt lägger till regressionstester i `tests/test_fix_1934_vv_ai_improvements.py`.
+
 ## 1.9.33.1 (2026-12-15) — Fork delabrava: F750, export/import, avfrostning och COP
 
 - Bygger på upstream 1.9.33. Forkens ändringar: fram- och returledning från BT61/BT62 på F750, export och import av inställningar, avfrostningsbricka (43066) och COP. Detaljer i `CHANGELOG-fork.md` i repots rot.
