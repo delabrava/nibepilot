@@ -139,7 +139,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
     ),
     "supply_temp_s1": _temp_spec(
         # 40047 = BT61 on Nibe F750, where it is the real supply line (BT2/40008 is wrong there).
-        verified_registers={"f_series": ("40008", "40047"), "s_series": ("30006",)},
+        verified_registers={"f_series": ("40008", "40047"), "s_series": ("30006", "31691")},
     ),
     "return_temp": _temp_spec(
         exclude_pattern=_RETURN_TEMP_EXCLUDE_PATTERN,
@@ -1431,9 +1431,8 @@ NEVER_WRITTEN_KEYS: FrozenSet[str] = frozenset({
 
 _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "outdoor_temp": ("40004",),
-    # 40047/40048 (BT61/BT62) are the real supply/return lines on Nibe F750.
-    "supply_temp_s1": ("40008", "40047"),
-    "return_temp": ("40012", "40048"),
+    "supply_temp_s1": ("40008", "40047"),  # 40047 = BT61 after diverter valve on F750 (#6)
+    "return_temp": ("40012", "40048"),  # 40048 = BT62 return line S1 on F750 (#6)
     "calc_supply_s1": ("43009",),
     "supply_temp_s2": ("40007",),
     "calc_supply_s2": ("43008",),
@@ -1517,7 +1516,7 @@ _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     # system 2, 40056 = external adjustment with room sensor S1 and 40940 =
     # EB103/104-GP12 on Modbus TCP, so none of those are accepted for S1.
     "outdoor_temp": ("30002",),
-    "supply_temp_s1": ("30006",),
+    "supply_temp_s1": ("30006", "31691"),  # 31691 = EB100-BT2 on S-series (#55)
     "return_temp": ("30008",),
     "hotwater_top": ("30009",),
     "hotwater_charging": ("30010",),

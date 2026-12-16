@@ -243,6 +243,7 @@ class DiscoveryMixin:
         used_sensor_eids: set[str] = set()
         model_spec = get_model_spec(model_id)
         concrete_spec = model_spec if (model_spec and model_spec.get("id") != "custom") else None
+        is_f750 = str((concrete_spec or {}).get("id") or model_id or "").strip().lower() == "f750"
 
         active_rules = _DISCOVERY_RULES_BY_PROFILE.get(active_rule_profile_id, _COMMON_HOUSE_DISCOVERY_RULES)
 
@@ -289,8 +290,18 @@ class DiscoveryMixin:
                 continue
             sensor_only = key in _SENSOR_ONLY_DISCOVERY_KEYS
             excl = _DISCOVERY_EXCLUDE.get(key)
+            key_patterns = list(patterns)
+            if is_f750 and key == "supply_temp_s1":
+                excl = re.compile(
+                    r"bt62|bt63|eb101|cooling|kyl|maximum|minimum|allowable|limit|(?<![a-z0-9])(max|min)(?![a-z0-9])",
+                    re.IGNORECASE,
+                )
+                key_patterns = [r"(?<![0-9])40047(?![0-9])", r"(?<![a-z0-9])bt61(?![a-z0-9])"] + key_patterns
+            elif is_f750 and key == "return_temp":
+                key_patterns = [r"(?<![0-9])40048(?![0-9])", r"(?<![a-z0-9])bt62(?![a-z0-9])"] + key_patterns
+            # Fork: model-specific override patterns first (bypass excl), then upstream's list.
             override_pats = model_overrides.get(key, [])
-            for pat in [*override_pats, *patterns]:
+            for pat in [*override_pats, *key_patterns]:
                 regex = re.compile(pat, re.IGNORECASE)
                 is_override_pat = pat in override_pats
                 found = None

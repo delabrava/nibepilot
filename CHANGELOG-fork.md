@@ -38,6 +38,7 @@ ser en ny version när forken ändras:
 |---|---|---|
 | 1.9.33.1 | 2026-12-15 | Upstream 1.9.33 + F750 BT61/BT62, export/import, avfrostning och COP |
 | 1.9.36.1 | 2026-12-15 | Synk med upstream 1.9.36 (VV-AI-förbättringar, skydd för trådbunden utegivare, borttagna döda GM-reglage). Inga ändringar i forkens funktioner |
+| 1.9.37.1 | 2026-12-16 | Synk med upstream 1.9.37 (stegskydd för heltalsregister, dygnstak 24 K, mjuk vindramp, tydligare givardiagnos). Upstream godkänner nu själv 40047/40048 på F750 (#6), se del 1. Importen följer upstreams nya sparlogik |
 
 ---
 
@@ -58,6 +59,9 @@ framledningen.
   F-serie/NibeGW-register, och `return_temp` både `40012` och `40048`.
 - En manuell mappning till 40047/40048 kasseras alltså inte längre som
   overifierad. 40008/40012 fungerar som förut för andra modeller.
+- Sedan upstream 1.9.37 (#6) godkänner och prioriterar upstream själv
+  40047/40048 på F750. Forkens egna F750-mönster (nedan) ligger kvar och
+  provas före upstreams lista, så resultatet blir detsamma.
 
 **Auto-upptäckt** (`c34b0f3`, `ha_common.py`, `ha_discovery.py`)
 - Ny tabell `_MODEL_DISCOVERY_OVERRIDES` med modellspecifika mönster. För

@@ -109,6 +109,7 @@ class NibePilotApp:
         self._last_stale_block_sig: str = ""
         # Instant air-side COP (F730/F750, display only).
         self._cop_tracker = InstantCopTracker()
+        self._last_curve_block_sig: str = ""
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -118,6 +119,7 @@ class NibePilotApp:
         init_tz = self.config_store.get().get("location", {}).get("time_zone")
         if init_tz:
             set_default_timezone(init_tz)
+        self.ha.set_state_dir(resolved_data_dir)
 
         if not self.ha.is_connected_to_ha:
             self.history_store.seed_demo_if_empty()
@@ -446,10 +448,21 @@ class NibePilotApp:
                     actions = await self.ha.apply_controls(cfg, evaluation)
                     curve_blk_sv = str(getattr(self.ha, "last_apply_curve_block_sv", "") or "")
                     curve_blk_en = str(getattr(self.ha, "last_apply_curve_block_en", "") or "")
-                    if curve_blk_sv and not write_blocked_hard:
-                        evaluation["write_blocked"] = True
-                        evaluation["write_block_reason_sv"] = curve_blk_sv
-                        evaluation["write_block_reason_en"] = curve_blk_en or curve_blk_sv
+                    if curve_blk_sv:
+                        if not write_blocked_hard:
+                            evaluation["write_blocked"] = True
+                            evaluation["write_block_reason_sv"] = curve_blk_sv
+                            evaluation["write_block_reason_en"] = curve_blk_en or curve_blk_sv
+                        if curve_blk_sv != self._last_curve_block_sig:
+                            self._last_curve_block_sig = curve_blk_sv
+                            self.history_store.log_decision(
+                                "active",
+                                "safety",
+                                f"[Säkerhetsmotor] {curve_blk_sv}",
+                                f"[Safety Validator] {curve_blk_en or curve_blk_sv}",
+                            )
+                    else:
+                        self._last_curve_block_sig = ""
                     # P1-2 (v1.9.13): _last_write_ts is set ONLY on a
                     # fully successful write cycle. A partial cycle
                     # (any write failed or backoff-skipped) withholds it
@@ -497,7 +510,12 @@ class NibePilotApp:
                         f"[Säkerhetsmotor] {saf_sv}",
                         f"[Safety Validator] {saf_en}",
                     )
-                elif "föråldrad" in saf_sv.lower() or "stale" in saf_en.lower():
+                elif (
+                    "föråldrad" in saf_sv.lower()
+                    or "stale" in saf_en.lower()
+                    or "otillgänglig" in saf_sv.lower()
+                    or "unavailable" in saf_en.lower()
+                ):
                     if saf_en != self._last_stale_block_sig:
                         self._last_stale_block_sig = saf_en
                         self.history_store.log_decision(
@@ -983,7 +1001,9 @@ async def _save_config_patch(app: "NibePilotApp", patch: Dict[str, Any]) -> Dict
     async with app._get_eval_lock():
         prev_cfg = app.config_store.get()
         prev_mode = prev_cfg.get("operation_mode", "simulation")
+        prev_ps = dict(prev_cfg.get("pump_settings") or {})
         updated = app.config_store.update(patch)
+        updated_ps = dict(updated.get("pump_settings") or {})
         app.ha.clear_write_backoff()
         if prev_mode != "active" and updated.get("operation_mode") == "active":
             updated = await _capture_backup_if_needed(app, updated)
@@ -1023,7 +1043,20 @@ async def _save_config_patch(app: "NibePilotApp", patch: Dict[str, Any]) -> Dict
                         f"Failsafe: restored pump on mode change ({detail}){snap_note_en}.",
                     )
         if isinstance(patch.get("pump_settings"), dict):
-            await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"], app.latest_telemetry)
+            raw_ps = patch["pump_settings"]
+            if not app.ha.is_connected_to_ha:
+                for sys_idx in (1, 2, 3, 4):
+                    bk = f"base_offset_s{sys_idx}"
+                    if bk in raw_ps and updated_ps.get(bk) != prev_ps.get(bk):
+                        setattr(app.ha, f"_sim_offset_s{sys_idx}", float(updated_ps.get(bk, 0.0)))
+            changed_direct_ps = {
+                k: raw_ps[k]
+                for k in raw_ps
+                if k not in ("base_offset_s1", "base_offset_s2", "base_offset_s3", "base_offset_s4")
+                and updated_ps.get(k) != prev_ps.get(k)
+            }
+            if changed_direct_ps:
+                await app.ha.apply_direct_pump_settings(updated, changed_direct_ps, app.latest_telemetry)
     return updated
 
 
@@ -1601,7 +1634,7 @@ async def route_request(
             updated = await _save_config_patch(app, patch)
         except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
-        eval_res, cycle_error = await _safe_run_cycle(app, force_write=True)
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
         app.history_store.log_decision(
             updated.get("operation_mode", "simulation"),
             "config",
@@ -2108,7 +2141,7 @@ async def route_request(
         except (ValueError, TypeError, AttributeError, UnicodeDecodeError) as exc:
             # Rejected by the normal config validation (e.g. a wrong type); nothing was saved.
             return _json_response({"error": str(exc), "error_code": "invalid_config"}, status=400)
-        eval_res, cycle_error = await _safe_run_cycle(app, force_write=True)
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
         app.history_store.log_decision(
             updated.get("operation_mode", "simulation"),
             "config",
@@ -2304,7 +2337,7 @@ async def serve(host: Optional[str] = None, port: int = 8099, data_dir: Optional
         logger.info("Graceful shutdown in Active mode — restoring safe pump defaults...")
         try:
             restored_exit = await asyncio.wait_for(
-                app.ha.restore_safe_defaults(cfg_exit, telemetry=app.latest_telemetry),
+                app.ha.restore_safe_defaults(cfg_exit, telemetry=app.latest_telemetry, prefer_base_offset=True),
                 timeout=12.0,
             )
             if restored_exit:
