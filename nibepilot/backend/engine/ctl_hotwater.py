@@ -90,7 +90,9 @@ class HotwaterMixin:
                 and not vv_ai_res.get("want_heat", False)
                 and bool(cfg.get("vv_ai_use_price", True))
             ):
-                if price_res.get("current_price") is not None:
+                # current_price is also set when price control is off (display
+                # only); its hw_level is then neutral, so use the slot below.
+                if price_res.get("enabled") and price_res.get("current_price") is not None:
                     fallback_hw_level = str(price_res.get("hw_level", "NORMAL"))
                 elif prepared_slots:
                     active_slot = None

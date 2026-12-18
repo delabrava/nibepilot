@@ -114,9 +114,10 @@ class PriceSolarMixin:
         now_ts: float,
     ) -> Dict[str, Any]:
         cfg = config.get("price", {})
-        if not cfg.get("enabled", True) or not prepared_slots:
+        price_enabled = bool(cfg.get("enabled", True))
+        if not prepared_slots:
             return {
-                "enabled": bool(cfg.get("enabled", True)),
+                "enabled": price_enabled,
                 "offset": 0.0,
                 "current_price": None,
                 "avg_price": None,
@@ -148,7 +149,7 @@ class PriceSolarMixin:
             # If electricity prices are expired (>1h past last slot) or >24h in future, fall back to neutral 0.0
             if now_ts > latest_end + 3600.0 or now_ts < earliest_start - 86400.0:
                 return {
-                    "enabled": True,
+                    "enabled": price_enabled,
                     "offset": 0.0,
                     "current_price": None,
                     "avg_price": None,
@@ -174,6 +175,33 @@ class PriceSolarMixin:
         max_p = max(all_p)
         avg_p = sum(all_p) / len(all_p)
         spread = max_p - min_p
+
+        if not price_enabled:
+            # 1.9.37.5 (fork): price control is off, but the prices are
+            # still shown (overview, HA sensor) and recorded in the history
+            # so the energy cost can be computed. Display only: offset,
+            # levels and DM override stay neutral, exactly as before, so
+            # the control is unchanged.
+            return {
+                "enabled": False,
+                "offset": 0.0,
+                "current_price": round(cur_p, 3),
+                "avg_price": round(avg_p, 3),
+                "min_price": round(min_p, 3),
+                "max_price": round(max_p, 3),
+                "spread": round(spread, 3),
+                "level": "normal",
+                "heat_level": "NORMAL",
+                "hw_level": "NORMAL",
+                "is_cheapest_hw_slot": False,
+                "is_peak_slot": False,
+                "indoor_floor_blocked": False,
+                "cold_damp_factor": 1.0,
+                "dm_override": None,
+                "reason_sv": "",
+                "reason_en": "",
+            }
+
         min_spread = float(cfg.get("min_spread_sek", 0.25))
 
         heat_level = str(active.get("heat_level", "NORMAL"))
