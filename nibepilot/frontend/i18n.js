@@ -50,7 +50,7 @@ window.NIBEPILOT_I18N = {
     lbl_hp_cpr_kw: "Kompressorns eleffekt (kW, t.ex. 1,8 kW för F1245-6)",
 
     intro_curve_title: "Värmekurva, Driftläge & Gränser",
-    intro_curve_sub: "Ställ in pumpens grundkurva och stoppgränser direkt, aktivera Bortaläge med ett tryck och konfigurera elpatronvakten.",
+    intro_curve_sub: "Ställ in pumpens grundkurva och stoppgränser direkt, och NibePilots totala gränser för kurvjusteringen.",
     intro_indoor_title: "Inomhusreglering",
     intro_indoor_sub: "Kompenserar värmekurvan efter verklig inomhustemperatur och återställer gradminuter vid sol- eller kaminvärme.",
     intro_weather_title: "Väderprognosreglering",
@@ -186,7 +186,7 @@ window.NIBEPILOT_I18N = {
     sub_indoor_card: "Håller jämn innetemperatur och bromsar vid kamin- eller solvärme.",
     sub_weather_card: "Reagerar timmar i förväg på väderomslag, blåst och solinstrålning.",
     sub_price_card: "Förvärmer stommen i prisdalar och sparar under dyra pristoppar.",
-    sub_safety_card: "Säkerhetstak för kurvjusteringen och skydd mot dyr elpatronstart.",
+    sub_safety_card: "Säkerhetstak för kurvjusteringen.",
 
     intro_hw_title: "Smart Varmvatten & VV-AI",
     intro_hw_sub: "Optimera varmvattenladdningen efter hushållets verkliga duschvanor och dygnets lägsta elpris – alltid med ett tryggt komfortgolv.",
@@ -247,7 +247,8 @@ window.NIBEPILOT_I18N = {
     card_schematic: "Realtidsflöde i värmepumpen",
     card_kpis: "Nyckelvärden & 24h drift",
     card_direct_curve: "Värmekurva och gränser",
-    sub_direct_curve: "Justera pumpens grundkurva och stopptemperaturer direkt – grafen till höger visar framledningen i realtid.",
+    btn_show_curve_adv: "Avancerade kurv- och värmeinställningar",
+    sub_direct_curve: "Justera pumpens grundkurva och stopptemperaturer direkt. Grafen visar framledningen i realtid.",
     dial_curve_s1: "Värmekurva S1 (Lutning)",
     dial_curve_hint: "Branthet vid kallare väder (1–15)",
     dial_offset_s1: "Grundförskjutning S1",
@@ -388,7 +389,7 @@ window.NIBEPILOT_I18N = {
     lbl_max_sun_red: "Max solsänkning (-K)",
     lbl_max_weather_off: "Max total väderpåverkan (±K)",
 
-    sec_safety_title: "Totala gränser & Smart Elpatronvakt",
+    sec_safety_title: "Totala gränser",
     lbl_min_total_off: "Min total kurvjustering (K)",
     lbl_max_total_off: "Max total kurvjustering (K)",
     lbl_offset_step: "Stegstorlek kurvregister (1.0 eller 0.5)",
@@ -869,7 +870,7 @@ window.NIBEPILOT_I18N = {
     lbl_hp_cpr_kw: "Compressor electrical power (kW, e.g. 1.8 kW for F1245-6)",
 
     intro_curve_title: "Heating Curve, Operating Mode & Limits",
-    intro_curve_sub: "Adjust the pump's base curve and stop thresholds directly below, switch Away mode on in one tap, and configure backup heater protection.",
+    intro_curve_sub: "Adjust the pump's base curve and stop thresholds directly, and NibePilot's overall limits for curve adjustment.",
     intro_indoor_title: "Indoor Temperature Regulation",
     intro_indoor_sub: "Compensates the heating curve using real room temperature and brakes/resets degree minutes on solar or fireplace heat.",
     intro_weather_title: "Weather Forecast Regulation",
@@ -1005,7 +1006,7 @@ window.NIBEPILOT_I18N = {
     sub_indoor_card: "Maintains steady room temperature and brakes on fireplace/solar heat.",
     sub_weather_card: "Reacts hours ahead to weather fronts, strong winds, and sunshine.",
     sub_price_card: "Pre-heats thermal mass in cheap valleys and rests during price peaks.",
-    sub_safety_card: "Global curve safety bounds and protection against expensive backup heat.",
+    sub_safety_card: "Global curve safety bounds.",
 
     intro_hw_title: "Smart Hot Water & VV-AI",
     intro_hw_sub: "Optimize hot water charging around your household's learned shower habits and lowest electricity prices.",
@@ -1066,6 +1067,7 @@ window.NIBEPILOT_I18N = {
     card_schematic: "Live Heat Pump Flow Schematic",
     card_kpis: "Key Live Metrics & 24h Runtime",
     card_direct_curve: "Heating curve and limits",
+    btn_show_curve_adv: "Advanced curve and heating settings",
     sub_direct_curve: "Adjust your heat pump's base curve and outdoor stop limits directly — the live chart shows resulting supply temperatures.",
     dial_curve_s1: "Heating Curve S1 (Slope)",
     dial_curve_hint: "Steepness in colder weather (1–15)",
@@ -1207,7 +1209,7 @@ window.NIBEPILOT_I18N = {
     lbl_max_sun_red: "Max solar reduction (-K)",
     lbl_max_weather_off: "Max total weather offset (±K)",
 
-    sec_safety_title: "Global Limits & Smart Aux Heater Guard",
+    sec_safety_title: "Global Limits",
     lbl_min_total_off: "Min total curve offset (K)",
     lbl_max_total_off: "Max total curve offset (K)",
     lbl_offset_step: "Curve register step size (1.0 or 0.5)",

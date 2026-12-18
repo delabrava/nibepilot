@@ -363,19 +363,6 @@
       btn.addEventListener("click", () => activateTab(btn.dataset.tab));
     });
 
-    const priceStripEl = document.getElementById("priceLiveStrip");
-    if (priceStripEl) {
-      priceStripEl.addEventListener("click", (ev) => {
-        const btn = ev.target.closest("[data-jump-safety]");
-        if (!btn) return;
-        activateTab("curve");
-        requestAnimationFrame(() => {
-          const target = document.getElementById("formSafety");
-          const card = target ? target.closest(".card") : null;
-          if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
-        });
-      });
-    }
 
     const sbBtn = document.getElementById("btnSidebarToggle");
     const sbBackdrop = document.getElementById("sidebarBackdrop");
@@ -526,15 +513,6 @@
       localStorage.setItem("nibepilot_mute_popups", state.muteAutoPopups ? "1" : "0");
     });
     document.addEventListener("click", (ev) => {
-      if (ev.target && ev.target.id === "btnClearAwayReturn") {
-        if (state.config && state.config.quick_modes) {
-          state.config.quick_modes.away_return_at = "";
-          markDirty(true);
-          NP.renderFormsFromConfig();
-          renderQuickModesUI();
-        }
-        return;
-      }
       const helpBtn = ev.target.closest("[data-help-key]");
       if (helpBtn) {
         ev.preventDefault();
@@ -1298,127 +1276,8 @@
   }
 
   // ------------------------------------------------------------------
-  // Overview Clickable Module Summary Cards, Quick Modes & Nav Active Dots
+  // Overview Clickable Module Summary Cards & Nav Active Dots
   // ------------------------------------------------------------------
-  async function toggleQuickMode(key, nextVal) {
-    const { state, api, showToast, openFeatureHelp } = NP;
-    try {
-      const res = await api("quick_modes", "POST", { [key]: nextVal });
-      if (res.config && state.config) {
-        state.config.quick_modes = res.config.quick_modes;
-        if (state.savedConfigSnapshot) {
-          state.savedConfigSnapshot.quick_modes = NP.deepClone(res.config.quick_modes);
-        }
-      }
-      state.telemetry = res.telemetry || state.telemetry;
-      state.evaluation = res.evaluation || state.evaluation;
-      state.stats24h = res.stats_24h || state.stats24h;
-      state.logs = res.logs || state.logs;
-      NP.renderLiveViews();
-      if (!state.muteAutoPopups) {
-        openFeatureHelp(`quick_modes.${key}`, nextVal, false);
-      } else {
-        showToast(NP.t("saved_toast"));
-      }
-    } catch (e) {
-      console.warn("Quick mode toggle failed:", e);
-    }
-  }
-
-  function renderQuickModesUI() {
-    const { state, t, fmt, escapeHtml } = NP;
-    const qm = (state.config && state.config.quick_modes) || {};
-    const awayEval = (state.evaluation && state.evaluation.away) || {};
-    // v1.9.22: summer mode is gone. This tile shows the pump's own
-    // operating mode (47137, read only) and recommends Auto.
-    const pumpOpMode = state.telemetry ? state.telemetry.pump_operating_mode : null;
-    const opIsAuto = pumpOpMode === "auto";
-    const opIsManual = pumpOpMode === "manual" || pumpOpMode === "add_heat_only";
-    const opTitle = opIsAuto
-      ? t("op_mode_title_auto")
-      : opIsManual
-        ? t(pumpOpMode === "manual" ? "op_mode_title_manual" : "op_mode_title_addheat")
-        : t("op_mode_title");
-    const opSub = opIsAuto ? t("op_mode_sub_auto") : opIsManual ? t("op_mode_sub_manual") : t("op_mode_sub_unknown");
-    const opPill = opIsAuto ? "✓" : opIsManual ? "!" : "?";
-    // v1.9.23: the pump's live curve offset (47011) next to its mode.
-    const liveOff = state.telemetry ? state.telemetry.current_offset_s1 : null;
-    const offTxt = liveOff !== null && liveOff !== undefined && Number.isFinite(Number(liveOff))
-      ? `${t("op_mode_offset")}: ${Number(liveOff) > 0 ? "+" : ""}${fmt(liveOff, Number.isInteger(Number(liveOff)) ? 0 : 1)}\u00a0K`
-      : "";
-    const opCls = opIsAuto ? "is-op-auto" : opIsManual ? "is-op-manual" : "";
-    const awayOn = awayEval.phase
-      ? Boolean(awayEval.active)
-      : (Boolean(qm.away_mode_enabled) || Boolean(state.telemetry && state.telemetry.away_mode));
-
-    let awaySubText = awayOn ? t("qm_away_sub_on") : t("qm_away_sub_off");
-    if (awayOn && qm.away_return_at) {
-      const dt = new Date(qm.away_return_at);
-      const retStr = !Number.isNaN(dt.getTime())
-        ? dt.toLocaleString(state.lang === "en" ? "en-GB" : "sv-SE", {
-            day: "numeric",
-            month: "short",
-            hour: "2-digit",
-            minute: "2-digit",
-          })
-        : String(qm.away_return_at).replace("T", " ");
-      if (awayEval.preheat_active) {
-        awaySubText = `🔥 ${t("qm_away_preheat_sub")} (${retStr})`;
-      } else {
-        const leadTxt = awayEval.required_preheat_hours ? ` · ~${fmt(awayEval.required_preheat_hours, 0)}h` : "";
-        awaySubText = `${retStr}${leadTxt}`;
-      }
-    }
-
-    const buildCardHtml = (includeHwBoost) => `
-      <div class="quick-mode-btn quick-mode-info ${opCls}" role="status">
-        <div>
-          <div class="quick-mode-title">⚙️ ${escapeHtml(opTitle)}</div>
-          <div class="quick-mode-sub">${escapeHtml(opSub)}</div>
-          ${offTxt ? `<div class="quick-mode-sub quick-mode-sub-strong">${escapeHtml(offTxt)}</div>` : ""}
-        </div>
-        <span class="quick-mode-pill">${escapeHtml(opPill)}</span>
-      </div>
-      <button type="button" class="quick-mode-btn ${awayOn ? "is-away-on" : ""}" data-qm-toggle="away_mode_enabled">
-        <div>
-          <div class="quick-mode-title">🧳 ${escapeHtml(t("qm_away_title"))}</div>
-          <div class="quick-mode-sub">${escapeHtml(awaySubText)}</div>
-        </div>
-        <span class="quick-mode-pill">${escapeHtml(awayOn ? t("lbl_on_short") : t("lbl_off_short"))}</span>
-      </button>
-      ${
-        includeHwBoost
-          ? `<button type="button" class="quick-mode-btn is-hw-action" data-qm-boost-hw="1">
-               <div>
-                 <div class="quick-mode-title">🚿 ${escapeHtml(t("qm_hw_boost_title"))}</div>
-                 <div class="quick-mode-sub">${escapeHtml(t("qm_hw_boost_sub"))}</div>
-               </div>
-               <span class="quick-mode-pill quick-mode-pill-action">${escapeHtml(t("qm_hw_boost_action"))}</span>
-             </button>`
-          : ""
-      }`;
-
-    const ovBar = document.getElementById("quickModesBarOverview");
-    if (ovBar) {
-      ovBar.innerHTML = buildCardHtml(true);
-    }
-    const panel = document.getElementById("quickModesPanel");
-    if (panel) {
-      panel.innerHTML = `<div class="quick-modes-grid">${buildCardHtml(false)}</div>`;
-    }
-
-    document.querySelectorAll("[data-qm-toggle]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const key = btn.dataset.qmToggle;
-        const cur = Boolean(state.config && state.config.quick_modes && state.config.quick_modes[key]);
-        toggleQuickMode(key, !cur);
-      });
-    });
-    document.querySelectorAll("[data-qm-boost-hw]").forEach((btn) => {
-      btn.addEventListener("click", triggerHotWaterBoostNow);
-    });
-  }
-
   function renderOverviewModuleStripAndDots() {
     const { state } = NP;
     const c = state.config || {};
@@ -1475,10 +1334,6 @@
 
     const priOff = Number((ev.price && ev.price.offset) || 0);
     setBadge("badgePriceLive", c.price && c.price.enabled, `${t("badge_active")} • ${priOff >= 0 ? "+" : ""}${fmt(priOff, 1)} K`);
-
-    const guardOn = Boolean(c.safety && c.safety.heater_guard_enabled);
-    const guardTriggered = Boolean(ev.combined && ev.combined.heater_guard_active);
-    setBadge("badgeSafetyLive", guardOn, guardTriggered ? t("lbl_heater_guard") : `${t("badge_active")}`);
 
     const hw = ev.hotwater || {};
     setBadge("badgeHwLive", c.hotwater && c.hotwater.enabled, `${t("badge_active")} • ${hwModeName(hw.demand_mode || "normal")}`);
@@ -1556,26 +1411,11 @@
     }
 
     const combRes = ev.combined || {};
-    const guardCfgOn = Boolean(c.safety && c.safety.heater_guard_enabled);
-    const guardIsActive = Boolean(combRes.heater_guard_active);
-    const dmStartVal = Number((c.safety && c.safety.heater_start_dm) ?? -400);
-    const dmMarginVal = Number((c.safety && c.safety.heater_margin_dm) ?? 90);
-    const dmFloorVal = Math.round(dmStartVal + dmMarginVal);
-    const indoorDropCfg = Number((c.safety && c.safety.heater_guard_indoor_drop_c) ?? 1.0);
-    const guardStateTxt = !guardCfgOn
-      ? t("heater_guard_state_off")
-      : guardIsActive
-      ? t("heater_guard_state_active")
-      : t("heater_guard_state_ready");
-    const guardStateCls = !guardCfgOn ? "amber" : guardIsActive ? "amber" : "green";
-    const guardSubTxt = guardCfgOn
-      ? `${state.lang === "en" ? "DM floor" : "GM-gräns"} ${dmFloorVal} · ${state.lang === "en" ? "Drop" : "Sänkning"} ${fmt(indoorDropCfg, 1)} °C`
-      : t("heater_guard_open_sub");
+    // fork 1.9.37.2: the heater guard tiles are removed from the UI.
     renderStrip("safetyLiveStrip", [
       { label: t("lbl_total_offset"), val: `${Number(combRes.offset_s1 || 0) >= 0 ? "+" : ""}${fmt(combRes.offset_s1, 1)} K`, cls: "accent" },
       { label: t("kpi_degree_min"), val: dmDisplayVal, sub: dmUnmeasuredSub, cls: dmUnmeasured ? "amber" : "" },
       { label: state.lang === "en" ? "Aux Heater" : "Elpatron just nu", val: fmt(tel.heater_power, 1, " kW"), cls: Number(tel.heater_power || 0) > 0.1 ? "red" : "green" },
-      { label: t("lbl_heater_guard_tile"), val: guardStateTxt, sub: guardSubTxt, cls: guardStateCls },
     ]);
 
     const wRes = ev.weather || {};
@@ -1627,13 +1467,6 @@
           none: state.lang === "en" ? "No prices" : "Inga priser",
         })[pRes.source] || "—",
         sub: pRes.source === "spot_api" ? (state.lang === "en" ? "Spot price" : "Spotpris") : "",
-      },
-      {
-        label: t("lbl_heater_guard_tile"),
-        val: guardStateTxt,
-        sub: t("heater_guard_open_sub"),
-        cls: guardStateCls,
-        jumpSafety: true,
       },
     ]);
     {
@@ -2255,7 +2088,6 @@
     NP.renderSchematic();
     renderKpis();
     renderAutoProfileBanner();
-    renderQuickModesUI();
     renderOverviewModuleStripAndDots();
     NP.renderDirectPumpControls();
     renderPumpBackupSummary();

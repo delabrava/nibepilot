@@ -634,59 +634,6 @@
     const hwStrategy = c.hotwater.strategy || "vv_ai";
 
     // ----------------------------------------------------------------
-    // 0. QUICK MODES SETTINGS (Bortaläge setback options)
-    // ----------------------------------------------------------------
-    const qm = c.quick_modes || {};
-    const qmEl = document.getElementById("formQuickModes");
-    if (qmEl) {
-      const isEn = state.lang === "en";
-      const awayEval = (state.evaluation && state.evaluation.away) || {};
-      const retVal = String(qm.away_return_at || "");
-      let awayStatusPill = "";
-      if (awayEval.preheat_active) {
-        const hrsTxt = awayEval.hours_until_return !== null && awayEval.hours_until_return !== undefined
-          ? `${NP.fmt(awayEval.hours_until_return, 1)} h`
-          : "";
-        awayStatusPill = `<div class="away-preheat-pill is-preheating">🔥 ${escapeHtml(
-          isEn ? `Pre-heating active (${hrsTxt} until return)` : `Förvärmning aktiv (${hrsTxt} till hemkomst)`
-        )}</div>`;
-      } else if (retVal && awayEval.required_preheat_hours) {
-        const startStr = awayEval.preheat_start_ts
-          ? new Date(awayEval.preheat_start_ts * 1000).toLocaleString(isEn ? "en-GB" : "sv-SE", {
-              day: "numeric",
-              month: "short",
-              hour: "2-digit",
-              minute: "2-digit",
-            })
-          : "";
-        awayStatusPill = `<div class="away-preheat-pill">⏱ ${escapeHtml(
-          isEn
-            ? `Estimated pre-heat start: ~${NP.fmt(awayEval.required_preheat_hours, 1)} h before return${startStr ? ` (${startStr})` : ""}`
-            : `Beräknad förvärmningsstart: ~${NP.fmt(awayEval.required_preheat_hours, 1)} h före hemkomst${startStr ? ` (${startStr})` : ""}`
-        )}</div>`;
-      }
-      qmEl.innerHTML =
-        `<div class="slider-stack">` +
-        `<div class="field">
-           <label>${escapeHtml(t("lbl_away_return_at"))}</label>
-           <div class="away-return-row">
-             <input type="datetime-local" data-cfg-str="quick_modes.away_return_at" value="${escapeHtml(retVal)}" />
-             ${retVal ? `<button type="button" class="btn btn-sm" id="btnClearAwayReturn">${escapeHtml(t("btn_clear_time"))}</button>` : ""}
-           </div>
-           <div class="helper-note">${escapeHtml(t("desc_away_return_at"))}</div>
-           ${awayStatusPill}
-         </div>` +
-        toggleField("quick_modes.away_preheat_enabled", "lbl_away_preheat", qm.away_preheat_enabled !== false, false, "desc_away_preheat") +
-        sliderField("quick_modes.away_curve_drop_k", "lbl_away_curve_drop", qm.away_curve_drop_k ?? 2.0, 0.5, 6.0, 0.5, " K") +
-        selectField("quick_modes.away_hw_mode", "lbl_away_hw_mode", qm.away_hw_mode || "economy", [
-          ["economy", t("opt_away_hw_eco")],
-          ["blocked", t("opt_away_hw_blocked")],
-          ["unchanged", t("opt_away_hw_unchanged")],
-        ]) +
-        `</div>`;
-    }
-
-    // ----------------------------------------------------------------
     // 1. INDOOR (1-Column Apple Sliders, Inline Micro-Copy & Gain Visible!)
     // ----------------------------------------------------------------
     let indoorBody = collapsedHint();
@@ -892,20 +839,9 @@
       sliderField("safety.min_write_interval_min", "lbl_write_int", c.safety.min_write_interval_min, 1, 30, 1, " min") +
       sliderField("safety.max_offset_change_per_write", "lbl_max_step_write", c.safety.max_offset_change_per_write || 1, 0.5, 4, 0.5, " K") +
       sliderField("safety.max_offset_kelvin_per_day", "lbl_max_kelvin_day", c.safety.max_offset_kelvin_per_day ?? 24, 8, 64, 2, " K", false, "desc_max_kelvin_day") +
-      `</div>` +
-      toggleField("safety.external_controller_active", "lbl_ext_ctrl_active", Boolean(c.safety.external_controller_active), false, "desc_ext_ctrl_active") +
-      subFeatureBox(
-        "safety.heater_guard_enabled",
-        "lbl_heater_guard_en",
-        c.safety.heater_guard_enabled,
-        numField("safety.heater_start_dm", "lbl_heater_start_dm", c.safety.heater_start_dm, "10", -2000, -50) +
-          sliderField("safety.heater_margin_dm", "lbl_heater_margin_dm", c.safety.heater_margin_dm, 20, 250, 10, " GM") +
-          sliderField("safety.heater_guard_indoor_drop_c", "lbl_heater_indoor_drop_c", c.safety.heater_guard_indoor_drop_c ?? 1.0, 0.2, 4.0, 0.1, " °C", false, "desc_heater_indoor_drop_c") +
-          sliderField("safety.allow_heater_below_outdoor_c", "lbl_allow_heater_c", c.safety.allow_heater_below_outdoor_c ?? -20, -30, 5, 1, " °C", false, "desc_allow_heater_c") +
-          toggleField("safety.heater_guard_block_price_drop", "lbl_heater_block_drop", c.safety.heater_guard_block_price_drop !== false, false, "desc_heater_block_drop") +
-          sliderField("safety.heater_guard_no_drop_below_c", "lbl_heater_no_drop_c", c.safety.heater_guard_no_drop_below_c ?? -5, -20, 5, 1, " °C"),
-        "desc_heater_guard"
-      );
+      `</div>`;
+    // fork 1.9.37.2: "Skydd mot dubbel styrning" and the Smart heater guard
+    // (with its settings) are hidden. Their config values are kept as is.
 
     // ----------------------------------------------------------------
     // 5. DEDICATED SMART HOT WATER
