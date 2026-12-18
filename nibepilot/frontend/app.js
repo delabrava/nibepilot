@@ -1410,13 +1410,7 @@
       }
     }
 
-    const combRes = ev.combined || {};
-    // fork 1.9.37.2: the heater guard tiles are removed from the UI.
-    renderStrip("safetyLiveStrip", [
-      { label: t("lbl_total_offset"), val: `${Number(combRes.offset_s1 || 0) >= 0 ? "+" : ""}${fmt(combRes.offset_s1, 1)} K`, cls: "accent" },
-      { label: t("kpi_degree_min"), val: dmDisplayVal, sub: dmUnmeasuredSub, cls: dmUnmeasured ? "amber" : "" },
-      { label: state.lang === "en" ? "Aux Heater" : "Elpatron just nu", val: fmt(tel.heater_power, 1, " kW"), cls: Number(tel.heater_power || 0) > 0.1 ? "red" : "green" },
-    ]);
+    // fork 1.9.37.3: the "Totala gränser" card has no live tiles any more.
 
     const wRes = ev.weather || {};
     renderStrip("weatherLiveStrip", [
