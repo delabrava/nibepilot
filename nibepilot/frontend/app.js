@@ -1797,7 +1797,11 @@
       {
         label: t("kpi_price_now"),
         val: pr.current_price !== null && pr.current_price !== undefined ? `${fmt(pr.current_price, 2)} kr/kWh` : "—",
-        sub: pr.avg_price ? `${pr.heat_level || ""} • Ø ${fmt(pr.avg_price, 2)} kr/kWh` : "",
+        // 1.9.37.5 (fork): the price is shown also with price control off;
+        // the level is then always NORMAL (not used), so leave it out.
+        sub: pr.avg_price
+          ? `${pr.enabled ? `${pr.heat_level || ""} • ` : ""}Ø ${fmt(pr.avg_price, 2)} kr/kWh`
+          : "",
       },
       {
         label: t("kpi_hotwater"),
