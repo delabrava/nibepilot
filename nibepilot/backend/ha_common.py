@@ -501,6 +501,9 @@ _MODEL_DISCOVERY_OVERRIDES: Dict[str, Dict[str, Dict[str, List[str]]]] = {
         "nibegw": {
             "supply_temp_s1": [r"(?<![0-9])40047(?![0-9])"],
             "return_temp": [r"(?<![0-9])40048(?![0-9])"],
+            # GP1 (the only circulation pump in an F750) is 43181 "Chargepump
+            # speed"; 43437 "Supply Pump Speed EP14" is not the F750 pump.
+            "supply_pump_speed": [r"(?<![0-9])43181(?![0-9])"],
         },
     },
 }
