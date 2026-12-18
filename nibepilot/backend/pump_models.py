@@ -554,6 +554,7 @@ MODEL_REGISTER_HINTS: Dict[str, Dict[str, Dict[str, str]]] = {
         "nibegw": {
             "supply_temp_s1": "40047",
             "return_temp": "40048",
+            "supply_pump_speed": "43181",
         },
     },
 }
@@ -565,6 +566,7 @@ MODEL_ENTITY_LABELS: Dict[str, Dict[str, Dict[str, Dict[str, str]]]] = {
         "nibegw": {
             "supply_temp_s1": {"sv": "BT61 Framledning S1", "en": "BT61 Supply S1"},
             "return_temp": {"sv": "BT62 Returledning", "en": "BT62 Return"},
+            "supply_pump_speed": {"sv": "GP1 Cirkulationspump %", "en": "GP1 Circulation pump %"},
             "sch_supply": {"sv": "Fram (BT61)", "en": "Supply (BT61)"},
             "sch_return": {"sv": "Retur (BT62)", "en": "Return (BT62)"},
         },
