@@ -1,5 +1,5 @@
 {
-  "name": "NibePilot • F750 – Smart Heat Pump Control for Home Assistant",
-  "url": "https://github.com/fpow1/nibepilot",
-  "maintainer": "fpow1"
+  "name": "NibePilot • F750 – fork of NibePilot for the Nibe F750",
+  "url": "https://github.com/delabrava/nibepilot",
+  "maintainer": "delabrava (fork of fpow1/nibepilot)"
 }
