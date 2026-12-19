@@ -230,13 +230,14 @@
     const gp1Speed = tel.supply_pump_speed;
     const gp2Speed = tel.brine_pump_speed;
 
-    document.getElementById("priorityBadge").textContent = !isRunning
-      ? state.lang === "en"
-        ? "Standby / Heating OFF"
-        : "Vila / Värme AV"
-      : isHw
-      ? t("sch_valve_hw")
-      : t("sch_valve_heat");
+    // fork 1.9.37.7: short status with a colour per state:
+    // Värme (orange), Vatten (blue) or Vila (grey, compressor stopped).
+    const prioEl = document.getElementById("priorityBadge");
+    const prioState = !isRunning ? "idle" : isHw ? "hw" : "heat";
+    prioEl.textContent = t(prioState === "idle" ? "sch_valve_idle" : prioState === "hw" ? "sch_valve_hw" : "sch_valve_heat");
+    prioEl.classList.toggle("chip-valve-heat", prioState === "heat");
+    prioEl.classList.toggle("chip-valve-hw", prioState === "hw");
+    prioEl.classList.toggle("chip-valve-idle", prioState === "idle");
     // Defrost: tel.defrosting is true while the pump defrosts (S-series
     // 31820, or F730/F750 43066 "Defrosting time" above 0 seconds). Else
     // the last finished defrost (F730/F750), in a calm grey chip.

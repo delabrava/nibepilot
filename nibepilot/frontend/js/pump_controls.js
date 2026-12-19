@@ -215,6 +215,37 @@
       })
       .join("");
 
+    // fork 1.9.37.7: read-only status tiles beside the curve chart on wide
+    // screens, showing the values that sit in the collapsed settings below.
+    // A click opens the settings.
+    const statusEl = document.getElementById("curveStatusTiles");
+    if (statusEl) {
+      const tel = state.telemetry || {};
+      statusEl.innerHTML = tiles
+        .map((item) => {
+          const num = Number(item.val);
+          const sign = item.plusSign && num > 0 ? "+" : "";
+          const liveV = item.liveKey ? tel[item.liveKey] : null;
+          const sub = liveV !== null && liveV !== undefined && Number.isFinite(Number(liveV))
+            ? `${t("dial_offset_live")}: ${Number(liveV) > 0 ? "+" : ""}${Number(liveV).toFixed(item.digits)}\u00a0K`
+            : "";
+          return `<button type="button" class="live-mini-box is-clickable" data-open-curve-adv="1">
+            <div class="live-mini-label">${escapeHtml(item.title)}</div>
+            <div class="live-mini-val">${escapeHtml(sign + num.toFixed(item.digits) + item.unit)}</div>
+            ${sub ? `<div class="live-mini-sub">${escapeHtml(sub)}</div>` : ""}
+          </button>`;
+        })
+        .join("");
+      statusEl.querySelectorAll("[data-open-curve-adv]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const det = document.getElementById("curveAdvDetails");
+          if (!det) return;
+          det.open = true;
+          det.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      });
+    }
+
     container.querySelectorAll("[data-ps-key]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const key = btn.dataset.psKey;
