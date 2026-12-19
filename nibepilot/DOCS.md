@@ -1,10 +1,10 @@
-# NibePilot – Dokumentation / Documentation
+# NibePilot • F750 – Dokumentation / Documentation
 
 Fullständig manual: [docs/manual.md](https://github.com/fpow1/nibepilot/blob/main/docs/manual.md) · Anslutning: [docs/anslutning.md](https://github.com/fpow1/nibepilot/blob/main/docs/anslutning.md) · Modeller och register: [docs/modellmatris.md](https://github.com/fpow1/nibepilot/blob/main/docs/modellmatris.md) · Felrapporter: [GitHub Issues](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml)
 
 ## Svenska
 
-> **Beta under utveckling.** Byggd för och testad på en F1245 (bergvärme). Andra modeller bygger på användarnas återkoppling.
+> **En fork av [NibePilot](https://github.com/fpow1/nibepilot), anpassad för Nibe F750.** Originalet är byggt för och testat på en F1245 (bergvärme). Den här versionen är provad på en F750 via NibeGW. Vad forken ändrar står i [CHANGELOG-fork.md](https://github.com/delabrava/nibepilot/blob/main/CHANGELOG-fork.md). Manualen nedan kommer från originalet och gäller alla pumpar.
 
 ### Vad kan styras?
 
@@ -47,7 +47,7 @@ NibePilot kopplar varje funktion till ett **registernummer** som finns i en namn
 | F1145, F1345, F1355 | NibeGW | `f1145_f1245_f1345_f1355` | MODBUS 40 | Nej, samma registerfil som F1245 |
 | F1155, F1255 | NibeGW | `f1155_f1255` | MODBUS 40 | Nej, bara dokumentation |
 | F370, F470 | NibeGW | `f370_f372_f470` | MODBUS 40 | Delvis: en F370-användare (läsning, BT16) |
-| F730, F750 | NibeGW | `f730_f750` | MODBUS 40 | Nej, bara dokumentation |
+| F730, F750 | NibeGW | `f730_f750` | MODBUS 40 | **Ja för F750** i den här forken: i Skarp drift via NibeGW (läsning och styrning, fram/retur från BT61/BT62). F730 bara dokumentation |
 | F2040/F2050/F2120 + VVM, SMO 20/40 | NibeGW | `vvm225_vvm310_vvm320_vvm325_vvm500`, `smo40` | MODBUS 40 | Nej via NibeGW. En F2120-användare kör via myUplink (läsning) |
 | S1155, S1255 | Modbus TCP | `s1155_s1255` | M12676 + registerlista | Nej, bara dokumentation |
 | S1156, S1256 | Modbus TCP / myUplink | `s1156_s1256` | M12676 + registerlista | Delvis: entitetslista från en S1256-användare |
@@ -122,7 +122,7 @@ Beroende på pump: inverter `Compressor Frequency, Actual` (`43136`), frånluft/
 
 ## English
 
-> **Beta, under development.** Built for and tested on an F1245 (ground source). Other models rely on users' feedback.
+> **A fork of [NibePilot](https://github.com/fpow1/nibepilot), adapted for the Nibe F750.** The original is built for and tested on an F1245 (ground source). This version is tried on an F750 through NibeGW. What the fork changes: [CHANGELOG-fork.md](https://github.com/delabrava/nibepilot/blob/main/CHANGELOG-fork.md).
 
 | Connection | NibePilot can |
 | :--- | :--- |
