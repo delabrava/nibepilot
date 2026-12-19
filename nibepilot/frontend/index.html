@@ -144,7 +144,7 @@
     <section class="alert-item alert-warning hidden" id="autoProfileBanner" role="alert" style="margin-bottom: 14px;"></section>
 
     <!-- Compact Live Status Bar (shown ONLY on Overview) -->
-    <!-- fork 1.9.37.8: folds up under a title; the chips moved to the flow card. -->
+    <!-- fork 1.9.37.8: folds up under a title; chips, explanation and module tiles inside. -->
     <details class="decision-banner card-collapse" id="decisionBanner">
       <summary>
         <div>
@@ -152,6 +152,7 @@
           <div class="decision-summary" id="decisionSummaryText">Läser in pumpstatus...</div>
         </div>
       </summary>
+      <div class="offset-formula sch-formula" id="offsetFormulaBar"></div>
       <div class="decision-now" id="decisionNowText"></div>
       <div class="live-mini-strip decision-modules" id="decisionModules"></div>
     </details>
@@ -173,7 +174,6 @@
               <span class="chip" id="priorityBadge">--</span>
             </div>
           </div>
-          <div class="offset-formula sch-formula" id="offsetFormulaBar"></div>
           <div class="schematic-wrap" id="schematicContainer"></div>
           <div class="schematic-mobile-hint" data-i18n="sch_mobile_hint">↔ Svep i sidled för att se hela flödet i full storlek</div>
         </div>
