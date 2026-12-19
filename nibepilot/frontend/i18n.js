@@ -245,6 +245,7 @@ window.NIBEPILOT_I18N = {
     hw_mode_luxury: "Lyx",
 
     card_schematic: "Realtidsflöde i värmepumpen",
+    decision_title: "Varför styr NibePilot så här?",
     card_kpis: "Nyckelvärden & 24h drift",
     card_direct_curve: "Värmekurva och gränser",
     btn_show_curve_adv: "Avancerade kurv- och värmeinställningar",
@@ -1066,6 +1067,7 @@ window.NIBEPILOT_I18N = {
     hw_mode_luxury: "Luxury",
 
     card_schematic: "Live Heat Pump Flow Schematic",
+    decision_title: "Why is NibePilot doing this?",
     card_kpis: "Key Live Metrics & 24h Runtime",
     card_direct_curve: "Heating curve and limits",
     btn_show_curve_adv: "Advanced curve and heating settings",

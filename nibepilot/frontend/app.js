@@ -1300,6 +1300,54 @@
   // ------------------------------------------------------------------
   // Module Live Badges + Unified Hot Water & Clear 7-Day VV-AI View
   // ------------------------------------------------------------------
+  // fork 1.9.37.8: one tile per control module in the "Varför styr
+  // NibePilot så här?" section: on/off, what it contributes right now and
+  // the module's own reason. A tile opens the module's tab.
+  function renderDecisionModules() {
+    const { state, t, fmt, hwModeName, escapeHtml } = NP;
+    const el = document.getElementById("decisionModules");
+    if (!el) return;
+    const c = state.config || {};
+    const ev = state.evaluation || {};
+    const isEn = state.lang === "en";
+    const k = (v) => `${Number(v || 0) >= 0 ? "+" : ""}${fmt(Number(v || 0), 1)} K`;
+    const reason = (part) => String((part && (isEn ? part.reason_en : part.reason_sv)) || "").trim();
+    const onTxt = t("badge_active");
+    const offTxt = t("badge_off");
+    const mods = [];
+    const ind = ev.indoor || {};
+    mods.push({ tab: "indoor", on: Boolean(c.indoor && c.indoor.enabled), val: k(ind.offset_s1), sub: reason(ind) });
+    const wea = ev.weather || {};
+    mods.push({ tab: "weather", on: Boolean(c.weather && c.weather.enabled), val: k(wea.offset), sub: reason(wea) });
+    const pr = ev.price || {};
+    mods.push({ tab: "price", on: Boolean(c.price && c.price.enabled), val: k(pr.offset), sub: reason(pr) });
+    if (c.solar && c.solar.enabled) {
+      const sol = ev.solar || {};
+      mods.push({ tab: "price", title: isEn ? "Solar surplus" : "Solöverskott", on: true, val: k(sol.offset), sub: reason(sol) });
+    }
+    const hw = ev.hotwater || {};
+    mods.push({ tab: "hotwater", on: Boolean(c.hotwater && c.hotwater.enabled), val: hwModeName(hw.demand_mode || "normal"), sub: reason(hw) });
+    const fanTab = document.getElementById("navTabFan");
+    if (fanTab && fanTab.style.display !== "none") {
+      const fan = ev.fan || {};
+      mods.push({ tab: "fan", on: Boolean(c.fan && c.fan.enabled), val: String(fan.target_speed || "normal"), sub: reason(fan) });
+    }
+    el.innerHTML = mods
+      .map((m) => {
+        const title = m.title || t(`tab_${m.tab}`);
+        const valTxt = m.on ? `${onTxt} · ${m.val}` : offTxt;
+        return `<button type="button" class="live-mini-box is-clickable${m.on ? "" : " is-off"}" data-goto-tab="${escapeHtml(m.tab)}">
+          <div class="live-mini-label">${escapeHtml(title)}</div>
+          <div class="live-mini-val ${m.on ? "green" : ""}">${escapeHtml(valTxt)}</div>
+          ${m.on && m.sub ? `<div class="live-mini-sub">${escapeHtml(m.sub)}</div>` : ""}
+        </button>`;
+      })
+      .join("");
+    el.querySelectorAll("[data-goto-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => activateTab(btn.dataset.gotoTab));
+    });
+  }
+
   function renderModuleBadgesAndHwView() {
     const { state, t, fmt, hwModeName, escapeHtml } = NP;
     const c = state.config || {};
@@ -2021,6 +2069,7 @@
       nowEl.textContent = nowTxt;
       nowEl.hidden = !nowTxt;
     }
+    renderDecisionModules();
 
     const ind = (ev.indoor && ev.indoor.offset_s1) || 0;
     const wea = (ev.weather && ev.weather.offset) || 0;

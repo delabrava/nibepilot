@@ -371,6 +371,38 @@ body {
   margin-bottom: 18px;
 }
 
+/* fork 1.9.37.8: the decision banner is a collapsible <details>. */
+details.decision-banner {
+  display: block;
+}
+details.decision-banner > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+details.decision-banner .decision-now {
+  margin-top: 0;
+}
+.decision-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-main);
+  margin-bottom: 3px;
+}
+.decision-modules {
+  margin: 12px 0 0;
+}
+.decision-modules .live-mini-box.is-off .live-mini-val {
+  color: var(--text-muted);
+}
+.sch-formula {
+  margin-bottom: 12px;
+}
+.sch-formula:empty {
+  display: none;
+}
+
 .decision-summary {
   font-size: 13.5px;
   font-weight: 500;
