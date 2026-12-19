@@ -649,16 +649,9 @@
         sliderField("indoor.target_s1", "lbl_target_s1", c.indoor.target_s1, 16, 26, 0.1, " °C", false, "desc_target_s1") +
         sliderField("indoor.gain_s1", "lbl_gain_s1", c.indoor.gain_s1, 0.5, 5.0, 0.1, " K/°", false, "desc_gain_s1") +
         extraZoneIndoor +
-        sliderField("indoor.away_drop_c", "lbl_away_drop", c.indoor.away_drop_c, 0, 6, 0.5, " °C", false, "desc_away_drop") +
         `</div>` +
-        subFeatureBox(
-          "indoor.draft_guard_enabled",
-          "lbl_draft_guard",
-          Boolean(c.indoor.draft_guard_enabled),
-          sliderField("indoor.draft_drop_c", "lbl_draft_drop", c.indoor.draft_drop_c ?? 0.6, 0.3, 2.0, 0.1, " °C", false, "desc_draft_drop") +
-            sliderField("indoor.draft_hold_min", "lbl_draft_hold", c.indoor.draft_hold_min ?? 45, 15, 120, 5, " min", false, "desc_draft_hold"),
-          "desc_draft_guard"
-        ) +
+        // fork 1.9.37.6: "Sänkning vid Bortaläge" and "Vädrings- & chockfallsskydd"
+        // are hidden. Their config values are kept as is.
         advSection(
           "indoor_adv",
           `<div class="slider-stack">` +
@@ -855,15 +848,8 @@
 
     let hwBody = collapsedHint();
     if (c.hotwater.enabled) {
-      const showerGuardBox = subFeatureBox(
-        "hotwater.auto_luxury_enabled",
-        "lbl_auto_lux",
-        c.hotwater.auto_luxury_enabled,
-        sliderField("hotwater.shower_drop_c", "lbl_shower_drop", c.hotwater.shower_drop_c, 2, 15, 0.5, " °C") +
-          sliderField("hotwater.shower_window_min", "lbl_shower_win", c.hotwater.shower_window_min, 3, 30, 1, " min") +
-          sliderField("hotwater.emergency_lux_below_c", "lbl_emerg_lux", c.hotwater.emergency_lux_below_c, 30, 45, 1, " °C"),
-        "desc_auto_lux"
-      );
+      // fork 1.9.37.6: "Duschvakt Auto-Lyx" (hotwater.auto_luxury_enabled and
+      // its settings) is hidden. Its config values are kept as is.
 
       if (hwStrategy === "vv_ai") {
         hwBody =
@@ -891,7 +877,6 @@
           sliderField("hotwater.stop_temp_normal_c", "lbl_stop_norm", c.hotwater.stop_temp_normal_c ?? 52.0, 45, 58, 1, " °C") +
           sliderField("hotwater.stop_temp_lux_c", "lbl_stop_lux", c.hotwater.stop_temp_lux_c ?? 58.0, 50, 65, 1, " °C") +
           `</div>` +
-          showerGuardBox +
           advSection(
             "hw_adv",
             `<div class="slider-stack" style="margin-bottom: 12px;">` +
@@ -921,7 +906,6 @@
           `<div class="slider-stack">` +
           sliderField("hotwater.min_comfort_temp_c", "lbl_min_comfort", c.hotwater.min_comfort_temp_c ?? 42.0, 35, 50, 1, " °C", false, "desc_min_comfort") +
           `</div>` +
-          showerGuardBox +
           `<div class="info-box-section" style="margin-top: 10px;">` +
           toggleField("hotwater.vv_ai_learning_enabled", "lbl_vvai_bg_learn", c.hotwater.vv_ai_learning_enabled, false, "desc_vvai_learn") +
           (c.hotwater.vv_ai_learning_enabled

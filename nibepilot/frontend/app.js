@@ -346,16 +346,6 @@
     return { totalMatched, pumpMatched };
   }
 
-  async function triggerHotWaterBoostNow() {
-    const { state, t, api, showToast } = NP;
-    const res = await api("boost_hotwater", "POST");
-    state.telemetry = res.telemetry || state.telemetry;
-    state.evaluation = res.evaluation || state.evaluation;
-    state.logs = res.logs || state.logs;
-    NP.renderLiveViews();
-    showToast(t("boost_hw_toast"));
-  }
-
   function bindStaticEvents() {
     const { state, t, api, showToast, openFeatureHelp, guessCompressorType, deepClone, markDirty, setDeep } = NP;
 
@@ -430,10 +420,7 @@
       });
     }
 
-    const btnBoostQuick = document.getElementById("btnBoostHwQuick");
-    if (btnBoostQuick) btnBoostQuick.addEventListener("click", triggerHotWaterBoostNow);
-    const btnBoostTab = document.getElementById("btnBoostHwTab");
-    if (btnBoostTab) btnBoostTab.addEventListener("click", triggerHotWaterBoostNow);
+    // fork 1.9.37.6: the "Extra Varmvatten nu" button is removed from the UI.
 
     async function applyOperationMode(targetMode, clearLog) {
       const body = { operation_mode: targetMode };
