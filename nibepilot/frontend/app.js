@@ -1995,7 +1995,7 @@
     const { state, t, fmt, hwModeName, escapeHtml } = NP;
     if (!state.config) return;
     const prof = state.config.pump_profile || {};
-    document.getElementById("headerModelTitle").textContent = `NibePilot • ${prof.model_name || "Nibe"}`;
+    document.getElementById("headerModelTitle").textContent = `NibePilot • ${String(prof.model_name || "F750").replace(/^Nibe\s+/i, "")}`;
     const verPrefix = state.appVersion ? `v${state.appVersion} • ` : "";
     document.getElementById("headerConnSubtitle").textContent = state.haInfo.connected
       ? `${verPrefix}${t("subtitle_connected")} (${state.haInfo.location_name || ""})`
