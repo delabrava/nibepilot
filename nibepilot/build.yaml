@@ -3,6 +3,6 @@ build_from:
   amd64: "ghcr.io/home-assistant/amd64-base-python:3.12-alpine3.20"
   armv7: "ghcr.io/home-assistant/armv7-base-python:3.12-alpine3.20"
 labels:
-  org.opencontainers.image.title: "NibePilot"
+  org.opencontainers.image.title: "NibePilot • F750"
   org.opencontainers.image.description: "Smart Nibe Heat Pump Controller & Visual Dashboard for Home Assistant"
   org.opencontainers.image.licenses: "MIT"

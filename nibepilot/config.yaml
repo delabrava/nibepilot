@@ -1,6 +1,6 @@
-name: "NibePilot"
+name: "NibePilot • F750"
 description: "Smart styrning och visuell översikt för Nibe värmepumpar (Bergvärme, Frånluft & Luft/Vatten) – direkt via Home Assistant utan MQTT eller Node-RED."
-version: "1.9.37.9"
+version: "1.9.37.10"
 slug: "nibepilot"
 init: false
 arch:
@@ -12,7 +12,7 @@ hassio_api: true
 ingress: true
 ingress_port: 8099
 panel_icon: "mdi:heat-pump"
-panel_title: "NibePilot"
+panel_title: "NibePilot • F750"
 startup: application
 boot: auto
 options:
