@@ -298,24 +298,19 @@
             <summary data-i18n="btn_show_curve_adv">Avancerade kurv- och värmeinställningar</summary>
             <div class="adv-body">
               <div class="quick-controls-grid" id="directPumpControls"></div>
+              <!-- fork 1.9.37.12: "Totala gränser" moved here from its own card. -->
+              <div class="adv-subsection" id="safetySection">
+                <h3 class="adv-subsection-title" data-i18n="sec_safety_title">Totala gränser</h3>
+                <div class="card-subtitle" data-i18n="sub_safety_card">Säkerhetstak för kurvjusteringen.</div>
+                <div id="formSafety"></div>
+              </div>
             </div>
           </details>
         </div>
       </div>
 
       <!-- fork 1.9.37.2: the "Driftläge & Bortaläge" card is removed. -->
-      <div>
-        <!-- fork 1.9.37.2: the whole card folds up under its header. -->
-        <details class="card card-collapse" id="safetyCard">
-          <summary class="card-header">
-            <div>
-              <h2 class="card-title" data-i18n="sec_safety_title">Totala gränser</h2>
-              <div class="card-subtitle" data-i18n="sub_safety_card">Säkerhetstak för kurvjusteringen.</div>
-            </div>
-          </summary>
-          <div id="formSafety"></div>
-        </details>
-      </div>
+      <!-- fork 1.9.37.12: the "Totala gränser" card is now inside #curveAdvDetails. -->
     </section>
 
     <!-- ================================================================== -->
@@ -330,17 +325,7 @@
       <div class="live-mini-strip" id="indoorLiveStrip"></div>
 
       <div class="grid-2">
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title" data-i18n="sec_indoor_title">Inomhusreglering & Gradminuter</h2>
-              <div class="card-subtitle" data-i18n="sub_indoor_card">Håller jämn innetemperatur och bromsar vid kamin- eller solvärme.</div>
-            </div>
-            <span class="module-status-pill" id="badgeIndoorLive">--</span>
-          </div>
-          <div id="formIndoor"></div>
-        </div>
-
+        <!-- fork 1.9.37.12: chart first (top on phone, left on desktop). -->
         <div class="card">
           <div class="card-header">
             <div>
@@ -357,6 +342,17 @@
             <canvas id="indoorChartCanvas"></canvas>
             <div class="chart-tooltip" id="indoorChartTooltip"></div>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" data-i18n="sec_indoor_title">Inomhusreglering & Gradminuter</h2>
+              <div class="card-subtitle" data-i18n="sub_indoor_card">Håller jämn innetemperatur och bromsar vid kamin- eller solvärme.</div>
+            </div>
+            <span class="module-status-pill" id="badgeIndoorLive">--</span>
+          </div>
+          <div id="formIndoor"></div>
         </div>
       </div>
     </section>

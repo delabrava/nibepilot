@@ -1381,6 +1381,10 @@ details.adv-disclosure[open] summary::after {
 }
 
 details.adv-disclosure.curve-adv-details { margin-top: 0; grid-column: 1 / -1; }
+/* fork 1.9.37.12: "Totala gränser" as a section inside the advanced curve settings. */
+.adv-subsection { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border, rgba(127,127,127,0.25)); }
+.adv-subsection-title { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
+.adv-subsection #formSafety { margin-top: 12px; }
 
 /* fork 1.9.37.7: status tiles beside the curve chart, wide screens only. */
 .curve-status-tiles {
