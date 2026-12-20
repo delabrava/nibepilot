@@ -657,6 +657,16 @@
           `<div class="slider-stack">` +
             sliderField("indoor.deadband_c", "lbl_deadband", c.indoor.deadband_c, 0.0, 1.0, 0.05, " °C") +
             sliderField("indoor.max_indoor_offset", "lbl_max_indoor_off", c.indoor.max_indoor_offset, 0.5, 6.0, 0.5, " K", true) +
+            // fork 1.9.40.1: warm house (fireplace, sun) and the control pace,
+            // which also sets the indoor average and hold time, so it is
+            // reachable without price control.
+            selectField("price.aggressiveness", "lbl_aggressiveness", c.price.aggressiveness || "auto", [
+              ["auto", t("opt_aggr_auto")],
+              ["cautious", t("opt_aggr_cautious")],
+              ["normal", t("opt_aggr_normal")],
+              ["active", t("opt_aggr_active")],
+            ], "desc_aggressiveness") +
+            toggleField("indoor.warm_fast_enabled", "lbl_warm_fast", c.indoor.warm_fast_enabled !== false, false, "desc_warm_fast") +
             `</div>`
         );
     }
@@ -728,12 +738,6 @@
           ["fixed", t("opt_pmode_fixed")],
           ["hybrid", t("opt_pmode_hybrid")],
         ]) +
-        selectField("price.aggressiveness", "lbl_aggressiveness", c.price.aggressiveness || "auto", [
-          ["auto", t("opt_aggr_auto")],
-          ["cautious", t("opt_aggr_cautious")],
-          ["normal", t("opt_aggr_normal")],
-          ["active", t("opt_aggr_active")],
-        ], "desc_aggressiveness") +
         (showFixedThresholds
           ? `<div class="info-box-section" style="margin-top:0;">` +
             sliderField("price.fixed_very_cheap_sek", "lbl_fix_vcheap", c.price.fixed_very_cheap_sek ?? 0.30, 0.0, 2.5, 0.05, " kr") +

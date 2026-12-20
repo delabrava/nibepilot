@@ -361,6 +361,8 @@ window.NIBEPILOT_I18N = {
     lbl_gain_s3: "Förstärkning S3 (kurvsteg per °C)",
     lbl_gain_s4: "Förstärkning S4 (kurvsteg per °C)",
     lbl_deadband: "Dödzon (±°C innan åtgärd)",
+    lbl_warm_fast: "Snabbare sänkning när det är för varmt inne",
+    desc_warm_fast: "Vid kamin eller sol sänks kurvan på innegivarens 15-minuterssnitt, utan att vänta på hålltiden. Höjningar följer tempot. Klicka på ? för ett räkneexempel.",
     lbl_max_indoor_off: "Max kurvpåverkan inomhus (±K)",
     lbl_away_drop: "Sänkning vid Bortaläge (°C)",
     lbl_draft_guard: "Vädrings- & chockfallsskydd",
@@ -499,7 +501,7 @@ window.NIBEPILOT_I18N = {
     opt_pmode_fixed: "Egna fasta prisgränser (kr/kWh)",
     opt_pmode_hybrid: "Kombinerad (Trading + Egna fasta gränser)",
     lbl_aggressiveness: "Styrningens tempo",
-    desc_aggressiveness: "Hur ofta NibePilot får ändra kurvjusteringen. Auto väljer Aktiv för bergvärme och Försiktig för frånluft, luft/vatten och okända modeller. Styr hålltid mellan ändringar (45/60/75 min), hur tydlig en pristopp eller prisdal måste vara, innegivarens medelvärde (30/45/60 min) och pendlingsvakten.",
+    desc_aggressiveness: "Hur ofta NibePilot får ändra kurvjusteringen. Auto väljer Aktiv för bergvärme och Försiktig för frånluft, luft/vatten och okända modeller. Gäller all kurvjustering, även utan prisstyrning: hålltid mellan ändringar (45/60/75 min), innegivarens medelvärde (30/45/60 min), pendlingsvakten och hur tydlig en pristopp eller prisdal måste vara.",
     opt_aggr_auto: "Auto (efter pumptyp)",
     opt_aggr_cautious: "Försiktig (färre och mindre ändringar)",
     opt_aggr_normal: "Normal",
@@ -1190,6 +1192,8 @@ window.NIBEPILOT_I18N = {
     lbl_gain_s3: "Gain S3 (curve offset per °C)",
     lbl_gain_s4: "Gain S4 (curve offset per °C)",
     lbl_deadband: "Deadband (±°C before action)",
+    lbl_warm_fast: "Faster lowering when it is too warm inside",
+    desc_warm_fast: "With a fireplace or sun the curve is lowered on the indoor sensor's 15 min average, without waiting for the hold time. Raises follow the pace. Click ? for a worked example.",
     lbl_max_indoor_off: "Max indoor curve impact (±K)",
     lbl_away_drop: "Away mode temperature drop (°C)",
     lbl_draft_guard: "Draft & open-window guard",
@@ -1328,7 +1332,7 @@ window.NIBEPILOT_I18N = {
     opt_pmode_fixed: "Custom Fixed Price Thresholds (SEK/kWh)",
     opt_pmode_hybrid: "Hybrid (Trading + Fixed overrides)",
     lbl_aggressiveness: "Control pace",
-    desc_aggressiveness: "How often NibePilot may change the curve offset. Auto picks Active for ground source and Cautious for exhaust air, air/water and unknown models. Sets the hold time between changes (45/60/75 min), how clear a price peak or valley must be, the indoor sensor average (30/45/60 min) and the hunting guard.",
+    desc_aggressiveness: "How often NibePilot may change the curve offset. Auto picks Active for ground source and Cautious for exhaust air, air/water and unknown models. Applies to all curve adjustment, also without price control: hold time between changes (45/60/75 min), the indoor sensor average (30/45/60 min), the hunting guard and how clear a price peak or valley must be.",
     opt_aggr_auto: "Auto (by pump type)",
     opt_aggr_cautious: "Cautious (fewer, smaller changes)",
     opt_aggr_normal: "Normal",
@@ -1664,6 +1668,12 @@ window.NIBEPILOT_I18N = {
 /* Beginner-friendly feature & mode explanations (triggered on ON/OFF toggle or ? click) */
 window.NIBEPILOT_HELP = {
   sv: {
+    "indoor.warm_fast_enabled": {
+      title: "Snabbare sänkning när det är för varmt inne",
+      what: "Tempot snittar innegivaren länge (60 min på Försiktig) och väntar en hålltid (75 min) mellan ändringar. Vid kamin eller sol blir sänkningen då sen. Med det här valet på räknas en sänkning på snittet de senaste 15 min och den väntar inte på hålltiden. Var gränsen går bestäms av Förstärkning och Dödzon, inte av det här valet.",
+      on: "Exempel med mål 21,0 °C, grundförskjutning −2 och en pump som tar hela kurvsteg (som F750). NibePilot sänker ett steg när (innetemp − mål) × förstärkning blir mer än 0,55. Förstärkning 1,0: vid 21,55 °C blir det 0,55 × 1,0 = 0,55, inte mer, så pumpen står kvar på −2. Vid 21,56 °C blir det 0,56 och pumpen sänks till −3. Förstärkning 1,1: vid 21,50 °C blir det 0,50 × 1,1 = 0,55, så pumpen står kvar. Vid 21,51 °C blir det 0,51 × 1,1 = 0,561 och pumpen sänks till −3. Gränsen är alltså 0,55 ÷ förstärkning: 1,0 ger 0,55 °C, 1,1 ger 0,50 °C och 1,2 ger 0,46 °C över målet.",
+      tip: "Förstärkningen gäller åt båda hållen. Med 1,1 höjs kurvan också när det är kallare än 20,49 °C, men höjningar väntar fortfarande på tempots snitt och hålltid."
+    },
     "price.aggressiveness": {
       title: "Styrningens tempo",
       what: "Bestämmer hur ofta och hur mycket NibePilot får flytta kurvjusteringen. Elpriset läggs i en timplan där bara tydliga toppar och dalar räknas (dygnets dyraste och billigaste kvartil, minst 10–20 % från medianen).",
@@ -1932,6 +1942,12 @@ window.NIBEPILOT_HELP = {
     }
   },
   en: {
+    "indoor.warm_fast_enabled": {
+      title: "Faster lowering when it is too warm inside",
+      what: "The pace averages the indoor sensor for a long time (60 min on Cautious) and waits a hold time (75 min) between changes. With a fireplace or sun the lowering then comes late. With this option on, a lowering uses the average of the last 15 min and does not wait for the hold time. Where the limit is is set by Gain and Dead band, not by this option.",
+      on: "Example with target 21.0 °C, base offset −2 and a pump that takes whole curve steps (like the F750). NibePilot lowers one step when (indoor − target) × gain is more than 0.55. Gain 1.0: at 21.55 °C it is 0.55 × 1.0 = 0.55, not more, so the pump stays at −2. At 21.56 °C it is 0.56 and the pump is lowered to −3. Gain 1.1: at 21.50 °C it is 0.50 × 1.1 = 0.55, so the pump stays. At 21.51 °C it is 0.51 × 1.1 = 0.561 and the pump is lowered to −3. The limit is 0.55 ÷ gain: 1.0 gives 0.55 °C, 1.1 gives 0.50 °C and 1.2 gives 0.46 °C above target.",
+      tip: "Gain works both ways. With 1.1 the curve is also raised when it is colder than 20.49 °C, but raises still wait for the pace's average and hold time."
+    },
     "price.aggressiveness": {
       title: "Control pace",
       what: "Sets how often and how much NibePilot may move the curve offset. The price goes into an hourly plan where only clear peaks and valleys count (the day's dearest and cheapest quarter, at least 10-20 % from the median).",
