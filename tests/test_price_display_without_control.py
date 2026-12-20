@@ -102,7 +102,9 @@ class TestPriceDisplayWithoutControl(unittest.TestCase):
 
     def test_fork_version(self):
         text = (PROJECT_APP_DIR / "config.yaml").read_text(encoding="utf-8")
-        self.assertRegex(text, re.compile(r'^version: "1\.9\.37\.5"$', re.M))
+        # Fork versions are the upstream version plus a 4th digit. Checking
+        # one exact number broke at every bump, so check the format only.
+        self.assertRegex(text, re.compile(r'^version: "\d+\.\d+\.\d+\.\d+"$', re.M))
 
 
 if __name__ == "__main__":

@@ -28,8 +28,8 @@ python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export
 ```
 
 `test_price_display_without_control.py::test_fork_version` kontrollerar
-versionen `1.9.37.5` och fallerar sedan versionen höjdes. Det är testet som
-är inaktuellt, inte koden.
+sedan 1.9.40.2 bara att versionen har fyra siffergrupper (forkens format).
+Tidigare krävde testet exakt `1.9.37.5` och fallerade efter varje höjning.
 
 ## Versionsnummer
 
