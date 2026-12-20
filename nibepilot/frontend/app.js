@@ -1803,7 +1803,7 @@
         ? `${fmt(tel.supply_pump_speed, 0, "%")} / ${fmt(tel.brine_pump_speed, 0, "%")}`
         : fmt(tel.supply_pump_speed, 0, "%");
 
-    // 6 clean, high-signal live KPI tiles (24h runtime summary moved cleanly to the 24h chart card!)
+    // Live KPI tiles (24h runtime summary is in the 24h chart card).
     const items = [
       {
         label: t("kpi_outdoor"),
@@ -1829,6 +1829,44 @@
             : "") + `${t("lbl_curve_now_short")}: ${fmt(tel.current_offset_s1, 1, " K")}`,
       },
       { label: t("kpi_pumps_now"), val: pumpVal, sub: pumpSub },
+    ];
+
+    // Fork 1.9.37.13 (F750): compressor frequency, air flow and the
+    // immersion heater's power, each shown only when its sensor is mapped
+    // and reports a value (as the COP tile below).
+    const has = (v) => v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v));
+    if (has(tel.compressor_freq)) {
+      const hz = Number(tel.compressor_freq);
+      items.push({
+        label: t("kpi_compressor"),
+        val: fmt(hz, 0, " Hz"),
+        sub: has(tel.compressor_power) && hz > 0
+          ? `${fmt(tel.compressor_power, 2, " kW")} ${t("kpi_compressor_power_sub")}`
+          : (hz > 0 ? t("kpi_running") : t("kpi_stopped")),
+      });
+    }
+    if (has(tel.air_flow)) {
+      items.push({
+        label: t("kpi_air_flow"),
+        val: fmt(tel.air_flow, 0, " m³/h"),
+        sub: has(tel.exhaust_temp) && has(tel.extract_temp)
+          ? `BT20 ${fmt(tel.exhaust_temp, 1)} → BT21 ${fmt(tel.extract_temp, 1, " °C")}`
+          : "BS1",
+      });
+    }
+    if (has(tel.heater_power)) {
+      const kw = Number(tel.heater_power);
+      const auxKwh = st.aux_heater_kwh_24h;
+      items.push({
+        label: t("kpi_heater_now"),
+        val: fmt(kw, 1, " kW"),
+        sub: has(auxKwh)
+          ? `${t("kpi_last_24h")}: ${fmt(auxKwh, 1, " kWh")}`
+          : (kw > 0 ? t("kpi_running") : t("kpi_off")),
+      });
+    }
+
+    items.push(
       {
         label: t("kpi_price_now"),
         val: pr.current_price !== null && pr.current_price !== undefined ? `${fmt(pr.current_price, 2)} kr/kWh` : "—",
@@ -1843,7 +1881,7 @@
         val: fmt(tel.hotwater_top, 1, " °C"),
         sub: `${hwModeName(hw.demand_mode || "normal")} (${hw.strategy === "vv_ai" ? "VV-AI" : t("lbl_price_part")})`,
       },
-    ];
+    );
 
     // v1.9.13: COP 24h in the KPI row — only where the pump reports it
     // (cop_available true and a measured value). Otherwise the tile is
