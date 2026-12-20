@@ -21,11 +21,12 @@ backend, UI och tester.
 | 9. Snabbare sänkning vid kamin och sol, tempot utan elpris | 1.9.40.1 | `3a2513f`, `607eff3`, `bb0c3f5` | `tests/test_fork_warm_fast.py` | 5 |
 | 10. Fler nyckelvärden i Översikten | 1.9.40.2 | `644e43c`, `4f2a04e` | `tests/test_kpi_compressor_airflow_heater.py` | 5 |
 | 11. Pendlingsvakt utan låsning | 1.9.40.3 | se del 11 | `tests/test_hunting_freeze_switch.py` | 7 |
+| 12. COP-kort i Översikten | 1.9.41.2 | se del 12 | `tests/test_cop_card.py` | 17 |
 
 Köra testerna:
 
 ```sh
-python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py tests/test_kpi_compressor_airflow_heater.py
+python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py tests/test_kpi_compressor_airflow_heater.py tests/test_cop_card.py
 ```
 
 `test_price_display_without_control.py::test_fork_version` kontrollerar
@@ -66,6 +67,7 @@ ser en ny version när forken ändras:
 | 1.9.40.2 | 2026-12-20 | Kompressorfrekvens, luftflöde och elpatron i Nyckelvärden (del 10) |
 | 1.9.40.3 | 2026-12-20 | Brytare: pendlingsvakten låser eller bara meddelar (del 11) |
 | 1.9.41.1 | 2026-12-20 | Synk med upstream 1.9.41 (`138e0db`): elprisets timplan jämför varje timme med priserna ±24 h runt den i stället för med kalenderdygnet, och beslutsloggen visar timpris och median. Påverkar bara prisstyrningen. Inga ändringar i forkens funktioner |
+| 1.9.41.2 | 2026-12-20 | COP-kort i Översikten: luftsidan mot energiräknarna per timme, dygn och månad (del 12) |
 
 ---
 
@@ -552,6 +554,52 @@ låsningen fungerar som förut när brytaren är på, att styrningen följer
 varje önskad ändring när den är av, att notisen kommer en gång per
 fönster och igen efter fönstret, att säkerhetsvakter fortfarande går
 igenom och texten i logg och HA-notis.
+
+---
+
+## 12. COP-kort i Översikten
+
+Version 1.9.41.2. COP är fortfarande experimentellt, se del 4.
+
+### Bakgrund
+
+COP per period låg som brickor i kortet *Energi och kostnad* och visade
+bara energiräknarna. Luftsidans COP fanns bara som ett ögonblicksvärde i
+flödesdiagrammet, så de två sätten att räkna gick inte att jämföra över
+tid.
+
+### Vad som ändrats
+
+**Beräkning** (`cop.py`, `history_store.py`, `main.py`)
+- Luftsidan summeras nu över tid. Vid varje avläsning (ungefär varje
+  minut) läggs värmen ur luften och kompressorns el, gånger tiden sedan
+  förra avläsningen, till timmens summor. Ett glapp på mer än 10 minuter
+  räknas inte. Under avfrostning räknas elen men ingen värme ur luften,
+  som i pumpens egna räknare. En periods COP är (värme ur luften + el) /
+  el, alltså inte ett medel av ögonblicksvärden.
+- Energiräknarna ger staplar per timme ur de sparade avläsningarna (de
+  senaste 8 dygnen) och per dygn och månad ur dygnstabellen.
+- `/api/cop/history?period=24h|week|month|year` ger båda värdena per
+  stapel och för hela perioden: 24 timmar, 7 dygn, 30 dygn eller 12
+  månader, den pågående sist.
+
+**UI** (`index.html`, `cop_view.js`, `energy_view.js`, `app.js`,
+`styles.css`, `i18n.js`)
+- Nytt kort *COP* direkt under *Energi och kostnad*, märkt
+  *Experimentell* med en förklarande rad.
+- Flikarna 24h, Vecka, Månad och År. Två rutor visar hela periodens COP
+  för luftsidan och energiräknarna, hur stor skillnaden är i procent och
+  energiräknarnas delning på värme och varmvatten.
+- Stapeldiagram med ett stapelpar per timme, dygn eller månad. Peka på
+  en stapel för värme och el i kWh.
+- ?-knappar för diagrammet, luftsidan och energiräknarna med texterna
+  från del 4: teori, konstanten och dess källa, och exemplen.
+- COP-brickorna i *Energi och kostnad* är borttagna. Kortet döljs om
+  varken luftsidan eller energiräknarna är mappade.
+
+`tests/test_cop_card.py` kontrollerar summeringen av luftsidan (glapp,
+avfrostning, saknade värden), timstaplarna ur räknarna, periodernas form,
+API:t, totalerna i kortet och att texterna finns på svenska och engelska.
 
 ---
 
