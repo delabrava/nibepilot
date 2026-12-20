@@ -5,20 +5,29 @@ Den här filen beskriver vad forkens `main` lägger till jämfört med upstream
 `cc331e9` (NibePilot 1.9.27). Allt nedan är byggt för och provat på en
 Nibe F750 som är ansluten via NibeGW.
 
-Ändringarna är uppdelade i tre delar. Varje del har separata commits för
+Ändringarna är uppdelade i delar. De flesta delar har separata commits för
 backend, UI och tester.
 
-| Del | Commits | Testfil | Tester |
-|---|---|---|---|
-| 1. F750: fram- och returledning från BT61/BT62 | `fd76f82`, `c34b0f3`, `895bb0c`, `3cc3c21` | `tests/test_f750_bt61_bt62.py` | 10 |
-| 2. Export och import av inställningar | `f077555`, `45fd1af`, `5bc7c8b`, `6cee380` | `tests/test_config_import_export.py` | 17 |
-| 3. Avfrostning (43066) | `57168e4`, `a7b0a57`, `5d2e1bf` | `tests/test_defrosting_time_43066.py` | 20 |
+| Del | Version | Commits | Testfil | Tester |
+|---|---|---|---|---|
+| 1. F750: fram- och returledning från BT61/BT62 | 1.9.33.1 | `fd76f82`, `c34b0f3`, `895bb0c`, `3cc3c21` | `tests/test_f750_bt61_bt62.py` | 10 |
+| 2. Export och import av inställningar | 1.9.33.1 | `f077555`, `45fd1af`, `5bc7c8b`, `6cee380` | `tests/test_config_import_export.py` | 17 |
+| 3. Avfrostning (43066) | 1.9.33.1 | `57168e4`, `a7b0a57`, `5d2e1bf` | `tests/test_defrosting_time_43066.py` | 20 |
+| 4. COP (experimentell) | 1.9.33.1 | `a3fa700`, `860f72a`, `65339ef` | `tests/test_cop_f750.py` | 22 |
+| 5. F750: cirkulationspump GP1 från 43181 | 1.9.37.4 | `4c8fca5`, `a305ab7`, `f739d8e` | `tests/test_f750_gp1_43181.py` | 8 |
+| 6. Elpriset visas utan prisstyrning | 1.9.37.5 | `1ecc977`, `1525119`, `7e15a9b` | `tests/test_price_display_without_control.py` | 7 |
+| 7. Enklare gränssnitt | 1.9.37.2–1.9.37.12 | se avsnittet | – | – |
+| 8. Namnbyte och projektinformation | 1.9.37.10–1.9.37.11 | `5438874`, `1e3c57c`, `d81bcfa`, `74e9f99`, `b395903` | – | – |
 
 Köra testerna:
 
 ```sh
-python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py
+python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py
 ```
+
+`test_price_display_without_control.py::test_fork_version` kontrollerar
+versionen `1.9.37.5` och fallerar sedan versionen höjdes. Det är testet som
+är inaktuellt, inte koden.
 
 ## Versionsnummer
 
@@ -39,6 +48,17 @@ ser en ny version när forken ändras:
 | 1.9.33.1 | 2026-12-15 | Upstream 1.9.33 + F750 BT61/BT62, export/import, avfrostning och COP |
 | 1.9.36.1 | 2026-12-15 | Synk med upstream 1.9.36 (VV-AI-förbättringar, skydd för trådbunden utegivare, borttagna döda GM-reglage). Inga ändringar i forkens funktioner |
 | 1.9.37.1 | 2026-12-16 | Synk med upstream 1.9.37 (stegskydd för heltalsregister, dygnstak 24 K, mjuk vindramp, tydligare givardiagnos). Upstream godkänner nu själv 40047/40048 på F750 (#6), se del 1. Importen följer upstreams nya sparlogik |
+| 1.9.37.2 | 2026-12-18 | Enklare gränssnitt: Översikten och fliken Värmekurva (del 7) |
+| 1.9.37.3 | 2026-12-18 | Enklare gränssnitt: brickorna i Totala gränser borttagna (del 7) |
+| 1.9.37.4 | 2026-12-18 | F750: GP1 från 43181 (del 5) |
+| 1.9.37.5 | 2026-12-18 | Elpriset visas utan prisstyrning (del 6) |
+| 1.9.37.6 | 2026-12-19 | Enklare gränssnitt: inställningar under Inomhus och Varmvatten (del 7) |
+| 1.9.37.7 | 2026-12-19 | Enklare gränssnitt: statusbrickor vid värmekurvan, växelventilbricka (del 7) |
+| 1.9.37.8 | 2026-12-19 | Enklare gränssnitt: hopfällbar "Varför styr NibePilot så här?" (del 7) |
+| 1.9.37.9 | 2026-12-19 | Enklare gränssnitt: brickorna tillbaka i "Varför styr…" (del 7) |
+| 1.9.37.10 | 2026-12-19 | Namnbyte till NibePilot • F750 (del 8) |
+| 1.9.37.11 | 2026-12-19 | README, DOCS, betatext och skärmdumpar för forken (del 8) |
+| 1.9.37.12 | 2026-12-19 | Enklare gränssnitt: Totala gränser under Avancerat, inomhusgrafen först (del 7) |
 
 ---
 
@@ -254,7 +274,132 @@ SMO 40, så registret valideras extra noga.
 
 ---
 
+## 4. COP (experimentell)
+
+> **Experimentell.** Värdena är teoretiska uppskattningar och inte jämförda
+> mot någon mätning. Beräkningen kan ändras. F750 har flödesmätaren BF1
+> (EP14), men den används inte i beräkningen ännu.
+
+### Bakgrund
+
+Upstream hade färdiga delar för att visa COP, men de var avstängda och
+saknade register för frånluftspumpar. F730/F750 har inget register för
+avgiven effekt i realtid, så COP måste räknas fram.
+
+### Vad som ändrats
+
+**Beräkning** (`a3fa700`, `cop.py`, `entity_specs.py`, `config_store.py`,
+`ha_common.py`, `ha_telemetry.py`, `history_store.py`, `main.py`, `pump_models.py`)
+- Sex nya valfria entiteter, bara läsning: kompressorns eleffekt (`43141`),
+  luftflöde (`40050`), avgiven värme från kompressorn för värme (`44308`)
+  och varmvatten (`44306`), och kompressorns elenergi totalt (`43144`) och
+  för varmvatten (`43305`).
+- *Momentan COP* från luftsidan: luftflöde × (BT20 − BT21) × 0,000365 kW
+  per m³/h och K, plus eleffekten, delat med eleffekten. Konstanten kommer
+  från en hjälpare i Home Assistant. Värme från kondens syns inte, och
+  värdet döljs eller markeras under avfrostning och de första 10 minuterna
+  efter en kompressorstart.
+- *Energi-COP* över en period från skillnaden i pumpens räknare: värme
+  delat med kompressorns el. Fläktar, cirkulationspump och elpatron ingår
+  inte. Kräver att alla fyra räknare är mappade.
+- Räknarna sparas i historiken så att perioder kan räknas i efterhand.
+  Ingenting här styr pumpen.
+
+**UI** (`860f72a`, `schematic.js`, `app.js`, `energy_view.js`, `forms.js`, `i18n.js`)
+- Momentan COP under kompressorn i flödesdiagrammet, COP för senaste dygnet
+  i diagrammets underrubrik och i nyckelvärdena, och COP per period i
+  energikortet.
+
+### Så testar du det
+
+- Mappa entiteterna under *System & entiteter* och jämför med pumpens egna
+  värden. Se värdena som en riktning, inte som en mätning.
+- Testerna täcker formlerna, valideringen av entiteterna, telemetrin,
+  historiken och texterna i UI:t.
+
+---
+
+## 5. F750: cirkulationspump GP1 från 43181
+
+### Bakgrund
+
+F730/F750 har en cirkulationspump, GP1, och dess hastighet ligger i
+`43181` *Chargepump speed*. Upstream godkände bara `43437` för NibeGW. Det
+registret är pumpen i EP14-modulen på andra modeller. En manuell mappning
+till 43181 kasserades därför.
+
+### Vad som ändrats
+
+- **Backend** (`4c8fca5`): `43181` godkänns för `supply_pump_speed`, och
+  auto-upptäckten för F750 med NibeGW letar efter 43181 först.
+- **UI** (`a305ab7`): fältet heter "GP1 Cirkulationspump %" med registertips
+  43181 när F750 är vald.
+- **Tester** (`f739d8e`): validering, auto-upptäckt och UI-katalogen.
+
+---
+
+## 6. Elpriset visas utan prisstyrning
+
+### Bakgrund
+
+Rutan *Elpris nu* visade "—" så fort prisstyrningen var avstängd, vilket
+den är från början. Kostnaderna i Översikten saknades av samma skäl.
+
+### Vad som ändrats
+
+- **Backend** (`1ecc977`): med prisstyrningen avstängd räknas ändå aktuellt
+  pris, snitt, min, max och spridning, men justeringen blir 0 och
+  prisnivån normal. Styrningen ändras alltså inte. VV-AI läser bara
+  prisnivån när prisstyrningen är på.
+- **UI** (`1525119`): prisnivån döljs i *Elpris nu* när prisstyrningen är
+  av, så att det bara står priset.
+- **Tester** (`7e15a9b`): priset visas, styrningen är oförändrad.
+- Kostnader räknas bara för nya rader i historiken. Äldre rader fylls inte i.
+
+---
+
+## 7. Enklare gränssnitt
+
+### Bakgrund
+
+En del funktioner är dolda i gränssnittet eftersom de inte är aktuella för
+forkens behov just nu. Funktionerna och inställningarna finns kvar i
+backend och i konfigurationen, så en gammal inställning som är påslagen
+verkar fortfarande. Bara UI:t är ändrat.
+
+### Vad som ändrats
+
+| Version | Commit | Ändring |
+|---|---|---|
+| 1.9.37.2 | `9596ef5` | Snabblägena borttagna från Översikten. Kortet *Driftläge & Bortaläge* borttaget från fliken Värmekurva, så Bortaläge har inget UI längre. Kurvdiagrammet först, reglagen i en hopfällbar ruta *Avancerade kurv- och värmeinställningar*. Säkerhetskortet hopfällt, utan reglaget för extern styrning och utan elpatronvakten |
+| 1.9.37.3 | `c3434cf` | Brickorna i kortet *Totala gränser* borttagna |
+| 1.9.37.6 | `a10c295` | Under Inomhus döljs sänkningen vid bortaläge och vädringsskyddet. Under Varmvatten döljs Duschvakt Auto-Lyx och knappen Extra varmvatten (API:t finns kvar) |
+| 1.9.37.7 | `e255ca6` | Statusbrickor till höger om kurvdiagrammet på bred skärm, ett klick öppnar de avancerade inställningarna. Växelventilbrickan visar Värme, Vatten eller Vila |
+| 1.9.37.8 | `d7df18f` | *Varför styr NibePilot så här?* är hopfällbar med en sammanfattningsrad, plus en ruta per modul (Inomhus, Väder, Elpris, Varmvatten med flera) som visar på/av, bidrag och skäl |
+| 1.9.37.9 | `157faa8` | Brickorna för kurvbidraget flyttade tillbaka in i *Varför styr…*, ovanför förklaringen |
+| 1.9.37.12 | `5194492` | *Totala gränser* ligger i *Avancerade kurv- och värmeinställningar* i stället för i ett eget kort. Under Inomhus kommer diagrammet före inställningarna |
+
+Gränssnittet är anpassat för mobilen först.
+
+---
+
+## 8. Namnbyte och projektinformation
+
+- **1.9.37.10** (`5438874`, `1e3c57c`): tillägget heter *NibePilot • F750*
+  i tilläggsbutiken, sidomenyn, sidans titel och rubriken. Bara namn som
+  visas är ändrade. Slug `nibepilot`, mappnamn, entiteter
+  (`sensor.nibepilot_*`) och exportformatet är oförändrade, så
+  uppdateringar, historik och automationer fungerar som förut.
+- **1.9.37.11** (`d81bcfa`, `74e9f99`, `b395903`): ny beskrivning och `url`
+  i `config.yaml`, `repository.json` pekar på forken, betarutan beskriver
+  forken, README och DOCS är omskrivna för forken och skärmdumparna är
+  tagna med en riktig F750-konfiguration i demoläget.
+
+---
+
 ## Inte gjort ännu
 
 - Inget av detta är skickat som pull request till upstream.
-- F750-ändringen bör följas över några dagar innan Skarp drift slås på.
+- COP med flödesmätaren BF1 (EP14) och en jämförelse mellan de tre
+  sätten att räkna COP.
+- `test_fork_version` behöver uppdateras till aktuell version.
