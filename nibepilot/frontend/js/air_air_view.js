@@ -135,7 +135,35 @@
     }
   };
 
+  // Clear button (fork 1.9.41.5): removes only the air-air change log.
+  async function clearLog() {
+    if (!window.confirm(NP.t("airair_clear_confirm"))) return;
+    const btn = document.getElementById("btnAirAirClearLog");
+    if (btn) btn.disabled = true;
+    try {
+      await NP.api("air_air/log/clear", "POST", {});
+      logRows = [];
+      logFetchedAt = Date.now();
+      if (NP.state && Array.isArray(NP.state.logs)) {
+        NP.state.logs = NP.state.logs.filter((r) => String(r.category || "").toLowerCase() !== "air_air");
+      }
+      renderLog();
+    } catch (e) {
+      console.warn("Clearing the air-air log failed:", e);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function bindClearButton() {
+    const btn = document.getElementById("btnAirAirClearLog");
+    if (!btn || btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", clearLog);
+  }
+
   function renderLog() {
+    bindClearButton();
     const { escapeHtml } = NP;
     const en = isEn();
     const logEl = document.getElementById("airAirLog");
