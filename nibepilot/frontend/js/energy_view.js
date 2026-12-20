@@ -101,44 +101,6 @@
     });
   }
 
-  // v1.9.13: COP per window. Shown only when the pump reports it
-  // (cop_available); a missing COP is hidden silently, never warned.
-  function copWindowCardHtml(labelKey, win) {
-    const { t, fmt, escapeHtml } = NP;
-    const w = win || {};
-    const total = Number(w.days_total || 0);
-    const measured = Number(w.days_measured || 0);
-    let val;
-    const subs = [];
-    if (!isNum(w.cop)) {
-      val = t("win_not_measured");
-      subs.push(t("win_no_data"));
-    } else {
-      val = fmt(w.cop, 2);
-      if (isNum(w.heat_kwh) && isNum(w.elec_kwh)) {
-        subs.push(
-          t("cop_heat_elec")
-            .replace("{heat}", fmt(w.heat_kwh, 0))
-            .replace("{elec}", fmt(w.elec_kwh, 0))
-        );
-      }
-      // Fork (F730/F750): heating and hot water apart.
-      if (w.heating || w.hot_water) {
-        const part = (p) => (p && isNum(p.cop) ? fmt(p.cop, 1) : "—");
-        subs.push(t("cop_split").replace("{heat}", part(w.heating)).replace("{hw}", part(w.hot_water)));
-      }
-      if (w.complete === false && total > 0) {
-        subs.push(t("win_measured_days").replace("{measured}", String(measured)).replace("{total}", String(total)));
-      }
-    }
-    return `
-      <div class="kpi-box">
-        <div class="kpi-label">${escapeHtml(t(labelKey))}</div>
-        <div class="kpi-value" style="font-size: 17px;">${escapeHtml(val)}</div>
-        ${subs.map((s) => `<div class="kpi-sub">${escapeHtml(s)}</div>`).join("")}
-      </div>`;
-  }
-
   function renderEnergyWindows() {
     const { state, t, escapeHtml } = NP;
     const st = state.stats24h || {};
