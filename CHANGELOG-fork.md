@@ -312,7 +312,9 @@ avgiven effekt i realtid, så COP måste räknas fram.
   ungefär 1,005 kJ för att ändra 1 kg luft en grad. Det blir 1,2 kJ per
   kubikmeter och grad. Flödet anges per timme, så man delar med 3 600
   sekunder och får ungefär 0,000335 kW per m³/h och grad. NibePilot
-  använder 0,000365, alltså cirka 9 % mer.
+  använder 0,000365, alltså cirka 9 % mer. Konstanten kommer från
+  Eltipsarens formel P = L × (Tf − Ta) × 0,000365, se
+  [Beräkna verkningsgrad hos en frånluftsvärmepump](https://eltipsaren.se/sv/description/berakna-verkningsgrad-hos-en-franluftsvarmepump).
 
   *Exempel:* Luftflödet är 180 m³/h, frånluften 22 °C och avluften 3 °C,
   och kompressorn drar 0,60 kW.
