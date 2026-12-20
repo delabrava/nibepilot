@@ -20,6 +20,7 @@ backend, UI och tester.
 | 8. Namnbyte och projektinformation | 1.9.37.10–1.9.37.11 | `5438874`, `1e3c57c`, `d81bcfa`, `74e9f99`, `b395903` | – | – |
 | 9. Snabbare sänkning vid kamin och sol, tempot utan elpris | 1.9.40.1 | `3a2513f`, `607eff3`, `bb0c3f5` | `tests/test_fork_warm_fast.py` | 5 |
 | 10. Fler nyckelvärden i Översikten | 1.9.40.2 | `644e43c`, `4f2a04e` | `tests/test_kpi_compressor_airflow_heater.py` | 5 |
+| 11. Pendlingsvakt utan låsning | 1.9.40.3 | se del 11 | `tests/test_hunting_freeze_switch.py` | 7 |
 
 Köra testerna:
 
@@ -63,6 +64,7 @@ ser en ny version när forken ändras:
 | 1.9.37.12 | 2026-12-19 | Enklare gränssnitt: Totala gränser under Avancerat, inomhusgrafen först (del 7) |
 | 1.9.40.1 | 2026-12-20 | Synk med upstream 1.9.38–1.9.40 (`e684a54`): skrivvakt med hålltid och pendlingsvakt, timplan för elpris, tempo per pumptyp, ingen falsk "ändrad utanför NibePilot" efter omstart, GP1 43181 även i upstream. Dygnstaket 16 K höjs automatiskt till 40 K. Plus snabbare sänkning vid kamin och sol och tempot under Inomhus (del 9) |
 | 1.9.40.2 | 2026-12-20 | Kompressorfrekvens, luftflöde och elpatron i Nyckelvärden (del 10) |
+| 1.9.40.3 | 2026-12-20 | Brytare: pendlingsvakten låser eller bara meddelar (del 11) |
 
 ---
 
@@ -462,6 +464,38 @@ andra pumpar syns ingen tom bricka.
 ordning, texterna för stillastående och avslaget läge, att brickorna döljs
 utan givare och att texterna finns på svenska och engelska. Testerna med
 Node hoppas över om Node saknas.
+
+---
+
+## 11. Pendlingsvakt utan låsning
+
+Version 1.9.40.3.
+
+### Bakgrund
+
+Pendlingsvakten från upstream 1.9.39 låser kurvjusteringen på
+grundförskjutningen i 6 h när den vänder fler gånger än tempot tillåter
+(Försiktig 3, Normal 4, Aktiv 5) utan att något planerat skäl ändrats
+(elpris, borta, effekttopp, sol, grund). Riktningsbyten som bara drivs av
+innetemperatur eller väder räknas som oförklarade. För den som bara
+använder inomhusreglering kan låsningen ge en svacka i komforten.
+
+### Vad som ändrats
+
+- Ny inställning `safety.hunting_freeze_enabled`, standard `true` (som
+  upstream).
+- `false`: vakten räknar som förut men låser inte. Den loggar i
+  beslutsloggen och skickar en HA-notis (bara i Skarp drift) högst en gång
+  per 6 h-fönster. Notisen säger att NibePilot fortsätter styra och när
+  nästa notis tidigast kan komma. Säkerhetsvakterna påverkas inte.
+- Brytaren *Pendlingsvakten låser kurvjusteringen* ligger under
+  Inomhusreglering → Avancerad finjustering.
+
+`tests/test_hunting_freeze_switch.py` kontrollerar standardvärdet, att
+låsningen fungerar som förut när brytaren är på, att styrningen följer
+varje önskad ändring när den är av, att notisen kommer en gång per
+fönster och igen efter fönstret, att säkerhetsvakter fortfarande går
+igenom och texten i logg och HA-notis.
 
 ---
 
