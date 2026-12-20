@@ -14,7 +14,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from backend.cop import COP_COUNTER_COLUMNS, split_cop
+from backend.cop import AIR_MAX_STEP_SECONDS, COP_COUNTER_COLUMNS, air_period, air_side_power, split_cop
 from backend.tz_util import local_dt
 
 
@@ -35,6 +35,8 @@ _KWH_WINDOW_COST_COLUMNS = {
     "house_kwh": "house_cost_sek",
     "pump_kwh": "pump_cost_sek",
 }
+# Periods of the COP comparison chart (fork 1.9.41.2).
+COP_PERIODS: Tuple[str, ...] = ("24h", "week", "month", "year")
 _KWH_WINDOWS: Tuple[Tuple[str, int], ...] = (("7d", 7), ("30d", 30), ("180d", 180), ("365d", 365))
 
 
@@ -75,6 +77,8 @@ class HistoryStore:
         self._lock = threading.RLock()
         self._last_cpr_running: bool | None = None
         self._last_sample_ts: float = 0.0
+        # Fork 1.9.41.2: time of the previous air-side COP sample.
+        self._last_air_ts: Optional[float] = None
         self._last_rollup_ts: float = 0.0
         # E2 (v1.9.13): previous heater state for start/stop event detection.
         self._last_heater_on: bool | None = None
@@ -196,6 +200,11 @@ class HistoryStore:
                     heat_hw_min REAL, heat_hw_max REAL,
                     elec_total_min REAL, elec_total_max REAL,
                     elec_hw_min REAL, elec_hw_max REAL
+                );
+                CREATE TABLE IF NOT EXISTS cop_air_hourly (
+                    hour TEXT PRIMARY KEY,
+                    air_kwh REAL NOT NULL DEFAULT 0.0,
+                    elec_kwh REAL NOT NULL DEFAULT 0.0
                 );
                 """
             )
@@ -625,6 +634,10 @@ class HistoryStore:
             self._record_cop_counters(telemetry, now, tz_name)
         except Exception:  # pragma: no cover - COP data must never break sampling
             pass
+        try:
+            self._record_cop_air(telemetry, now, tz_name)
+        except Exception:  # pragma: no cover - COP data must never break sampling
+            pass
 
         # E2 (v1.9.13): detect aux-heater start/stop transitions
         # (heater_power 0 -> >0.1 kW and back) and log them to the decision
@@ -784,6 +797,158 @@ class HistoryStore:
                         f"{col}_max = MAX(COALESCE({col}_max, ?), ?) WHERE day = ?",
                         (val, val, val, val, day),
                     )
+
+    def _record_cop_air(self, tel: Dict[str, Any], now: float, tz_name: Optional[str]) -> None:
+        """Air-side COP over time (fork 1.9.41.2): the air heat and the
+        compressor input of this sample times the time since the previous
+        sample, added to the local hour's sums. A gap longer than
+        AIR_MAX_STEP_SECONDS adds nothing."""
+        parts = air_side_power(tel)
+        prev = self._last_air_ts
+        self._last_air_ts = now if parts is not None else None
+        if parts is None or prev is None:
+            return
+        dt = now - prev
+        if dt <= 0.0 or dt > AIR_MAX_STEP_SECONDS:
+            return
+        air_kw, elec_kw = parts
+        if elec_kw <= 0.0:
+            return
+        hour = local_dt(now, tz_name).strftime("%Y-%m-%d %H")
+        with self._conn_ctx() as conn:
+            conn.execute(
+                "INSERT INTO cop_air_hourly (hour, air_kwh, elec_kwh) VALUES (?, ?, ?) "
+                "ON CONFLICT(hour) DO UPDATE SET air_kwh = air_kwh + excluded.air_kwh, "
+                "elec_kwh = elec_kwh + excluded.elec_kwh",
+                (hour, air_kw * dt / 3600.0, elec_kw * dt / 3600.0),
+            )
+
+    def _cop_energy_hourly(self, since: float, tz_name: Optional[str]) -> Dict[str, Dict[str, float]]:
+        """Counter deltas per local hour from the samples (kept 8 days).
+        Each step between two samples where all four counters have values
+        goes to the hour of the later sample; a step where a counter went
+        back, or a gap over 30 min, is skipped."""
+        cols = list(COP_COUNTER_COLUMNS.values())
+        with self._conn_ctx() as conn:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    f"SELECT ts, {', '.join(cols)} FROM cop_counter_samples WHERE ts >= ? ORDER BY ts ASC",
+                    (since - 1800.0,),
+                ).fetchall()
+            ]
+        out: Dict[str, Dict[str, float]] = {}
+        prev: Optional[Dict[str, Any]] = None
+        for r in rows:
+            if any(r.get(c) is None for c in cols):
+                continue
+            if prev is not None and r["ts"] > since and r["ts"] - prev["ts"] <= 1800.0:
+                deltas = {c: float(r[c]) - float(prev[c]) for c in cols}
+                if all(v >= 0.0 for v in deltas.values()):
+                    hour = local_dt(float(r["ts"]), tz_name).strftime("%Y-%m-%d %H")
+                    acc = out.setdefault(hour, {c: 0.0 for c in cols})
+                    for c in cols:
+                        acc[c] += deltas[c]
+            prev = r
+        return out
+
+    def get_cop_history(self, period: str, tz_name: Optional[str] = None, now: Optional[float] = None) -> Dict[str, Any]:
+        """Both COP measures side by side per bar (fork 1.9.41.2).
+
+        period "24h": 24 hourly bars, "week": 7 daily bars, "month": 30
+        daily bars, "year": 12 monthly bars, the current one last. Each bar
+        has ``air`` (air side, summed per sample) and ``energy`` (the pump's
+        counters, heating + hot water) with cop, heat_kwh and elec_kwh, all
+        None when not measured. ``total`` holds the same for the whole period,
+        plus the heating / hot water split of the energy COP."""
+        if period not in COP_PERIODS:
+            raise ValueError(f"period must be one of {', '.join(COP_PERIODS)}")
+        now = time.time() if now is None else float(now)
+        cols = list(COP_COUNTER_COLUMNS.values())
+        loc_now = local_dt(now, tz_name)
+        today = loc_now.date()
+
+        keys: List[Tuple[str, str]] = []  # (bucket key prefix, label)
+        if period == "24h":
+            hour0 = loc_now.replace(minute=0, second=0, microsecond=0)
+            for back in range(23, -1, -1):
+                h = local_dt(hour0.timestamp() - back * 3600.0, tz_name)
+                keys.append((h.strftime("%Y-%m-%d %H"), h.strftime("%H")))
+        elif period in ("week", "month"):
+            n = 7 if period == "week" else 30
+            for back in range(n - 1, -1, -1):
+                d = today - timedelta(days=back)
+                keys.append((d.strftime("%Y-%m-%d"), d.strftime("%Y-%m-%d")))
+        else:
+            y, m = today.year, today.month
+            months: List[str] = []
+            for _ in range(12):
+                months.append(f"{y:04d}-{m:02d}")
+                m -= 1
+                if m == 0:
+                    y, m = y - 1, 12
+            keys = [(k, k) for k in reversed(months)]
+
+        # Air side: hourly sums, grouped by the bucket's key prefix.
+        first_key = keys[0][0]
+        with self._conn_ctx() as conn:
+            air_rows = conn.execute(
+                "SELECT hour, air_kwh, elec_kwh FROM cop_air_hourly WHERE hour >= ? ORDER BY hour ASC",
+                (first_key,),
+            ).fetchall()
+        klen = len(first_key)
+        air_sums: Dict[str, List[float]] = {}
+        for r in air_rows:
+            acc = air_sums.setdefault(str(r["hour"])[:klen], [0.0, 0.0])
+            acc[0] += float(r["air_kwh"] or 0.0)
+            acc[1] += float(r["elec_kwh"] or 0.0)
+
+        # Energy counters: per hour from the samples for 24 h, otherwise
+        # per day from the daily table (summed per month for the year).
+        energy_sums: Dict[str, Dict[str, float]] = {}
+        if period == "24h":
+            since = local_dt(now, tz_name).replace(minute=0, second=0, microsecond=0).timestamp() - 23 * 3600.0
+            energy_sums = self._cop_energy_hourly(since, tz_name)
+        else:
+            for d in self.cop_day_deltas():
+                if any(d.get(c) is None for c in cols):
+                    continue
+                k = str(d["day"])[:klen]
+                acc = energy_sums.setdefault(k, {c: 0.0 for c in cols})
+                for c in cols:
+                    acc[c] += float(d[c])
+
+        bars: List[Dict[str, Any]] = []
+        tot_air = [0.0, 0.0]
+        tot_energy: Dict[str, float] = {c: 0.0 for c in cols}
+        has_air = has_energy = False
+        for key, label in keys:
+            a = air_sums.get(key)
+            e = energy_sums.get(key)
+            if a is not None:
+                has_air = True
+                tot_air[0] += a[0]
+                tot_air[1] += a[1]
+            if e is not None:
+                has_energy = True
+                for c in cols:
+                    tot_energy[c] += e[c]
+            en = split_cop(e) if e is not None else None
+            bars.append({
+                "key": key,
+                "label": label,
+                "air": air_period(a[0], a[1]) if a is not None else air_period(None, None),
+                "energy": {k: en[k] for k in ("cop", "heat_kwh", "elec_kwh")} if en else air_period(None, None),
+            })
+        total_energy = split_cop(tot_energy) if has_energy else None
+        return {
+            "period": period,
+            "bars": bars,
+            "total": {
+                "air": air_period(tot_air[0], tot_air[1]) if has_air else air_period(None, None),
+                "energy": total_energy or air_period(None, None),
+            },
+        }
 
     def cop_24h(self, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
         """COP over the last 24 hours from the counter samples: the newest

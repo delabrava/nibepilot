@@ -25,7 +25,7 @@ if str(_APP_ROOT) not in sys.path:
     sys.path.insert(0, str(_APP_ROOT))
 
 from backend.config_store import DEFAULT_CONFIG, ConfigStore
-from backend.cop import InstantCopTracker, counters_mapped
+from backend.cop import InstantCopTracker, air_cop_mapped, counters_mapped
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.explain import explain_cycle
@@ -745,6 +745,10 @@ class NibePilotApp:
             stats["cop_24h_detail"] = detail
             stats["cop_24h"] = detail.get("cop") if detail else None
             stats["cop_windows"] = self.history_store.get_cop_windows(tz_name)
+        # Fork 1.9.41.2: the COP card on the Overview compares the air side
+        # with the counters; it is shown when either can be computed.
+        stats["cop_air_mapped"] = air_cop_mapped(cfg)
+        stats["cop_counters_mapped"] = counters_mapped(cfg)
         stats["heater_kwh_windows"] = _windows("heater_kwh", heater_mapped, counter_since or None)
         stats["house_kwh_windows"] = _windows("house_kwh", house_mapped, compare_since)
         stats["pump_kwh_windows"] = _windows("pump_kwh", pump_mapped, compare_since)
@@ -2278,6 +2282,15 @@ async def route_request(
             "history": app.history_store.get_history(hours=hours),
             "stats_24h": app._stats_24h(),
         })
+
+    if path == "/api/cop/history" and method == "GET":
+        # Fork 1.9.41.2: both COP measures per bar for the Overview COP card.
+        period = (query.get("period") or ["24h"])[0]
+        tz_name = app.config_store.get().get("location", {}).get("time_zone")
+        try:
+            return _json_response(app.history_store.get_cop_history(period, tz_name=tz_name))
+        except ValueError as exc:
+            return _json_response({"error": str(exc)}, status=400)
 
     if path == "/api/history/daily" and method == "GET":
         try:

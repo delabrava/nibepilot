@@ -19,12 +19,17 @@ register list yozik04/nibe f730_f750.json):
    immersion heater are not in the electricity counters, so this is the
    compressor's COP, somewhat higher than the whole system's.
 
+3. The air-side COP over a period (fork 1.9.41.2): the air heat and the
+   compressor input are integrated per sample into hourly sums, and a
+   period's COP is (air heat + electricity) / electricity, so it can be
+   compared bar by bar with the energy COP.
+
 Nothing here ever steers the pump.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 # kW per (m3/h x K). Dry air at 20 °C gives about 0.000335
 # (1.2 kg/m3 x 1.005 kJ/kgK / 3600); this value is about 9 % higher.
@@ -77,6 +82,50 @@ def instant_air_cop(tel: Dict[str, Any]) -> Optional[float]:
     if air_kw <= 0.0:
         return None
     return round((air_kw + power) / power, 2)
+
+
+AIR_COP_INPUT_KEYS = ("compressor_power", "air_flow", "exhaust_temp", "extract_temp")
+
+# Longest gap (s) between two samples that is still integrated. A longer
+# gap (NibePilot stopped, HA unreachable) adds nothing rather than guess.
+AIR_MAX_STEP_SECONDS = 600.0
+
+
+def air_side_power(tel: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+    """(heat taken from the air in kW, compressor input in kW) for the
+    air-side COP over time, or None when an input is missing.
+
+    A stopped compressor gives (0, 0). During a defrost, or when the air
+    is not cooled, the air heat counts as 0 while the electricity still
+    counts, so the period's COP includes what a defrost costs, as the
+    pump's own counters do."""
+    power = _num(tel.get("compressor_power"))
+    flow = _num(tel.get("air_flow"))
+    t_in = _num(tel.get("exhaust_temp"))
+    t_out = _num(tel.get("extract_temp"))
+    if power is None or flow is None or t_in is None or t_out is None:
+        return None
+    if power < MIN_COMPRESSOR_KW:
+        return (0.0, 0.0)
+    if tel.get("defrosting") is True or flow <= 0.0:
+        return (0.0, power)
+    return (max(0.0, (t_in - t_out) * flow * AIR_KW_PER_M3H_K), power)
+
+
+def air_cop_mapped(config: Optional[Dict[str, Any]]) -> bool:
+    """True when the four inputs of the air-side COP are mapped."""
+    ent = (config or {}).get("entities") or {}
+    return all(str(ent.get(key) or "").strip() for key in AIR_COP_INPUT_KEYS)
+
+
+def air_period(air_kwh: Optional[float], elec_kwh: Optional[float]) -> Dict[str, Any]:
+    """Air-side COP for a period from summed energy: (air heat + el) / el."""
+    heat = (air_kwh + elec_kwh) if (air_kwh is not None and elec_kwh is not None) else None
+    return {
+        "cop": cop_ratio(heat, elec_kwh),
+        "heat_kwh": round(heat, 2) if heat is not None else None,
+        "elec_kwh": round(elec_kwh, 2) if elec_kwh is not None else None,
+    }
 
 
 def cop_ratio(heat_kwh: Optional[float], elec_kwh: Optional[float]) -> Optional[float]:
