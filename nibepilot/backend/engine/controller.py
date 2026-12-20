@@ -35,6 +35,7 @@ from backend.engine.ctl_price import PriceSolarMixin
 
 
 _DRAFT_WINDOW_SEC = 1800.0
+WARM_FAST_WINDOW_SEC = 900.0  # fork 1.9.40.1: short average for the warm-house check
 _DRAFT_SPIKE_JUMP_C = 1.5
 _DRAFT_RECOVERY_MARGIN_C = 0.2
 _DRAFT_EMERGENCY_BELOW_TARGET_C = 3.0
@@ -280,6 +281,13 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         self._indoor_history[sys_idx] = hist
         return round(sum(v for _, v in hist) / len(hist), 2)
 
+    def _recent_indoor_avg(self, sys_idx: int, now_ts: float, window_sec: float = WARM_FAST_WINDOW_SEC) -> Optional[float]:
+        """Short average (fork: 15 min) from the same samples as the slow average."""
+        hist = [v for (t, v) in self._indoor_history.get(sys_idx, []) if now_ts - t <= window_sec]
+        if not hist:
+            return None
+        return round(sum(hist) / len(hist), 2)
+
     def _eval_draft_guard(
         self,
         sys_idx: int,
@@ -429,6 +437,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         draft_enabled = bool(cfg.get("draft_guard_enabled", False))
         draft_drop_c = float(cfg.get("draft_drop_c", 0.6))
         draft_hold_min = float(cfg.get("draft_hold_min", 45.0))
+        warm_fast_on = bool(cfg.get("warm_fast_enabled", True))
+        warm_fast: Dict[int, bool] = {1: False, 2: False, 3: False, 4: False}
 
         dm_cur = _measured_degree_minutes(tel)
         targets = {1: target_s1, 2: target_s2, 3: target_s3, 4: target_s4}
@@ -450,6 +460,18 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 idx, raw_in, targets[idx], now_val, draft_enabled, draft_drop_c, draft_hold_min
             )
             in_val = draft_eff if draft_info is not None else smooth_val
+            # fork 1.9.40.1: warm house (fireplace, sun). The slow average lags
+            # a fast rise, so above target (outside the dead band) the indoor
+            # term uses the 15 min average when it is higher, and a lowering
+            # may skip the hold time (see _hysteresis).
+            if warm_fast_on and draft_info is None and in_val is not None:
+                fast_val = self._recent_indoor_avg(idx, now_val)
+                if fast_val is not None and fast_val > float(in_val) and fast_val - targets[idx] > deadband:
+                    warm_fast[idx] = True
+                    in_val = fast_val
+                    sys_tag = "" if systems == 1 and idx == 1 else f" S{idx}"
+                    notes_sv.append(f"Varmt hus{sys_tag}: snitt 15 min {fast_val:.1f}°C → snabb sänkning tillåten")
+                    notes_en.append(f"Warm house{sys_tag}: 15 min average {fast_val:.1f}°C → fast lowering allowed")
             effective_in[idx] = in_val
             draft_infos[idx] = draft_info
             if draft_info is not None:
@@ -527,6 +549,10 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "offset_s4": round(offset_s4, 2),
             "dm_override": dm_override,
             "dm_action": dm_action,
+            "warm_fast_s1": warm_fast[1],
+            "warm_fast_s2": warm_fast[2],
+            "warm_fast_s3": warm_fast[3],
+            "warm_fast_s4": warm_fast[4],
             "draft_guard_active": any(v is not None for v in draft_infos.values()),
             "draft_guard_frozen_s1": draft_infos[1]["frozen_temp"] if draft_infos.get(1) else None,
             "draft_guard_remaining_min": draft_active_info["remaining_min"] if draft_active_info else None,
@@ -989,6 +1015,9 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             heater_urgent = _guard_moves_target(sys_idx, raw, base, lo, hi, z_step)
             safety_guard = bool(heater_urgent or peak_shaving_active or price_res.get("indoor_floor_blocked"))
             cold_house = _indoor_deficit(sys_idx) >= 1.0 and cur_f is not None and cand > cur_f
+            # fork 1.9.40.1: warm house lowers at once, like cold house raises.
+            if bool(indoor_res.get(f"warm_fast_s{sys_idx}")) and cur_f is not None and cand < cur_f:
+                cold_house = True
             sig = {
                 "price": round(p_off, 2),
                 "weather": round(w_off, 2),

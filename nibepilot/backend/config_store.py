@@ -224,6 +224,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "gain_s4": 2.0,
         "deadband_c": 0.2,
         "max_indoor_offset": 3.0,
+        # fork 1.9.40.1: warm house (fireplace, sun). When the 15 min indoor
+        # average is above target (outside the dead band) and higher than the
+        # slow average, the indoor term uses it and a lowering skips the
+        # governor's hold time. The step thresholds still follow gain/deadband.
+        "warm_fast_enabled": True,
         "away_drop_c": 2.0,
         "draft_guard_enabled": False,
         "draft_drop_c": 0.6,
