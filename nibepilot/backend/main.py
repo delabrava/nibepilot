@@ -50,6 +50,7 @@ from backend.providers.weather_provider import WeatherProvider
 from backend.tz_util import configure_logging, local_dt, set_default_timezone
 from backend import weekly_report
 from backend.engine import compressor_health
+from backend.engine.write_governor import compressor_starts_signal
 
 logger = configure_logging()
 
@@ -106,10 +107,15 @@ class NibePilotApp:
         # the next cycle despite the write interval (passed as force_write
         # to the validator until one full cycle succeeds).
         self._write_retry_pending: bool = False
+        self._retry_eids: set = set()
         self._last_stale_block_sig: str = ""
         # Instant air-side COP (F730/F750, display only).
         self._cop_tracker = InstantCopTracker()
         self._last_curve_block_sig: str = ""
+        # v1.9.38: after an add-on or HA start the Nibe alarm entity is often
+        # unavailable for a minute or two. Writes stay blocked, but the
+        # "alarm status unknown" block is only logged if it outlasts this grace.
+        self._alarm_grace_from: float = time.monotonic()
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -333,6 +339,18 @@ class NibePilotApp:
             return None
         return await self.send_weekly_report(now)
 
+    ALARM_STARTUP_GRACE_SEC = 180.0
+
+    def _mark_alarm_startup_grace(self, telemetry: Dict[str, Any]) -> None:
+        """v1.9.38: flag an unknown alarm status within ALARM_STARTUP_GRACE_SEC
+        of the add-on start or of HA answering again after a connection loss."""
+        now_m = time.monotonic()
+        if getattr(self.ha, "_last_read_had_conn_errors", False):
+            self._alarm_grace_from = now_m
+        telemetry["alarm_startup_grace"] = bool(telemetry.get("alarm_unknown")) and (
+            now_m - self._alarm_grace_from
+        ) < self.ALARM_STARTUP_GRACE_SEC
+
     async def run_cycle(self, force_write: bool = False) -> Dict[str, Any]:
         async with self._get_eval_lock():
             cfg = self.config_store.get()
@@ -340,6 +358,7 @@ class NibePilotApp:
 
             telemetry, extras = await self.ha.read_telemetry(cfg)
             extras = extras or {}
+            self._mark_alarm_startup_grace(telemetry)
             cfg = self._handle_new_verify_failures(cfg)
             if (
                 cfg.get("safety", {}).get("acknowledged_alarm_codes")
@@ -383,7 +402,9 @@ class NibePilotApp:
                 ha_price_state=extras.get("price_state"),
             )
 
+            telemetry["_compressor_starts"] = self._compressor_starts_signal(cfg)
             evaluation = self._safe_evaluate(cfg, telemetry, weather_fc, price_slots)
+            await self._report_governor_trips(cfg, evaluation)
             # v1.9.15: always tell the UI and HA where the price came from.
             price_ev = evaluation.setdefault("price", {})
             if isinstance(price_ev, dict):
@@ -428,8 +449,25 @@ class NibePilotApp:
             self._apply_house_watchdog(cfg, telemetry, evaluation)
 
             approved, saf_sv, saf_en, overrides = SafetyValidator.validate_cycle_writes(
-                cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=(force_write or self._write_retry_pending)
+                cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=force_write
             )
+            # v1.9.38: a retry after a failed or backoff-skipped write may go
+            # past the write interval, but only for those entities. Before, it
+            # forced the whole cycle, so the curve offset could change every
+            # minute while e.g. a hot-water entity kept failing (PR 66 log).
+            retry_only: Optional[set] = None
+            if (
+                not approved
+                and self._write_retry_pending
+                and self._retry_eids
+                and (("skrivintervallskydd" in saf_sv.lower()) or ("write rate limit" in saf_en.lower()))
+            ):
+                r_ok, r_sv, r_en, r_over = SafetyValidator.validate_cycle_writes(
+                    cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=True
+                )
+                if r_ok:
+                    approved, saf_sv, saf_en, overrides = r_ok, r_sv, r_en, r_over
+                    retry_only = set(self._retry_eids)
             if overrides:
                 for ok_k, ok_v in overrides.items():
                     comb[ok_k] = ok_v
@@ -441,11 +479,29 @@ class NibePilotApp:
             evaluation["write_block_reason_en"] = saf_en if write_blocked_hard else ""
 
             wrote_physically = False
+            if op_mode == "active" and not approved:
+                self._note_write_gate(cfg, telemetry, evaluation, False, saf_sv, now)
             if op_mode == "active":
                 if approved:
                     self._last_stale_block_sig = ""
                     # State-Diff Guard inside apply_controls ensures ONLY changed registers are written!
-                    actions = await self.ha.apply_controls(cfg, evaluation)
+                    self.ha.retry_only_eids = retry_only
+                    try:
+                        actions = await self.ha.apply_controls(cfg, evaluation)
+                    finally:
+                        self.ha.retry_only_eids = None
+                    self._note_write_gate(cfg, telemetry, evaluation, True, saf_sv, now)
+                    cap_fb = getattr(self.ha, "last_cap_fallback", None)
+                    if cap_fb:
+                        # v1.9.38: the daily cap was reached and the offset went back to base.
+                        self.ha.last_cap_fallback = None
+                        # v1.9.39: the governor follows the value the pump now has.
+                        for zk, zeid in (cfg.get("entities") or {}).items():
+                            if str(zk).startswith("curve_offset_s") and zeid == cap_fb.get("eid") and cap_fb.get("stands") is not None:
+                                self.engine.governor.sync(int(str(zk)[-1]), float(cap_fb["stands"]), now)
+                        self.history_store.log_decision(
+                            "active", "safety", f"[Säkerhetsmotor] {cap_fb['sv']}", f"[Safety Validator] {cap_fb['en']}"
+                        )
                     curve_blk_sv = str(getattr(self.ha, "last_apply_curve_block_sv", "") or "")
                     curve_blk_en = str(getattr(self.ha, "last_apply_curve_block_en", "") or "")
                     if curve_blk_sv:
@@ -475,11 +531,21 @@ class NibePilotApp:
                             "Sommarläget är borttaget. Tillåt värme (47371) är På igen i pumpen.",
                             "Summer mode was removed. Allow heating (47371) is On again in the pump.",
                         )
-                    self._write_retry_pending = any_failed
+                    self._retry_eids = set(getattr(self.ha, "last_apply_retry_eids", set()) or set())
+                    if retry_only is not None:
+                        # Entities that were not retried this cycle keep waiting.
+                        self._retry_eids |= {e for e in retry_only if e in getattr(self.ha, "_write_fail_backoff", {})}
+                    # A failure without entity detail still marks the cycle as
+                    # incomplete, but then nothing may pass the write interval.
+                    self._write_retry_pending = bool(self._retry_eids) or any_failed
+                    if actions and (not any_failed or getattr(self.ha, "last_apply_curve_written", False)):
+                        # The interval runs from the last curve write even when
+                        # another entity failed in the same cycle.
+                        if retry_only is None or getattr(self.ha, "last_apply_curve_written", False):
+                            self._last_write_ts = now
                     if actions:
                         wrote_physically = True
                         if not any_failed:
-                            self._last_write_ts = now
                             exp_sv, exp_en = explain_cycle("active", telemetry, evaluation, actions)
                             self.history_store.log_decision("active", "control", exp_sv, exp_en)
                         else:
@@ -705,6 +771,95 @@ class NibePilotApp:
             logger.info("Compressor health skipped: %s", exc)
         return adv
 
+    def _compressor_starts_signal(self, cfg: Dict[str, Any], now_ts: Optional[float] = None) -> Dict[str, Any]:
+        """v1.9.39: starts over the last 24 h against the pump's 7-14 day baseline."""
+        try:
+            tz = (cfg.get("location") or {}).get("time_zone")
+            now = time.time() if now_ts is None else float(now_ts)
+            dt_now = local_dt(now, tz)
+            frac = (dt_now.hour * 3600 + dt_now.minute * 60 + dt_now.second) / 86400.0
+            return compressor_starts_signal(self.history_store.compressor_days(15), dt_now.strftime("%Y-%m-%d"), frac)
+        except Exception as exc:  # damping is optional; never block a cycle
+            logger.info("Compressor start signal skipped: %s", exc)
+            return {}
+
+    GOVERNOR_NOTIFICATION_ID = "nibepilot_hunting_guard"
+
+    def _note_write_gate(
+        self, cfg: Dict[str, Any], telemetry: Dict[str, Any], evaluation: Dict[str, Any],
+        approved: bool, saf_sv: str, now: float,
+    ) -> None:
+        """v1.9.39: count a planned S1 change that the physical gate held back.
+
+        Keyed by reason (interval, alarm, stale_sensor, paused, cap, blocked)
+        so the Diagnostics tile and /api/state show why the pump did not get
+        the governor's target. Never affects what is written.
+        """
+        try:
+            gov = self.engine.governor
+            target = (evaluation.get("combined") or {}).get("offset_s1")
+            cur = telemetry.get("current_offset_s1")
+            tz = (cfg.get("location") or {}).get("time_zone")
+            if target is None or cur is None or abs(float(target) - float(cur)) < 0.5:
+                gov.clear_gate()
+                return
+            if approved:
+                err = str(getattr(self.ha, "last_write_error", "") or "")
+                blk = str(getattr(self.ha, "last_apply_curve_block_sv", "") or "")
+                if err.startswith("Dygnstak") or blk.lower().startswith("dygnstak"):
+                    reason = "cap"
+                elif blk:
+                    # Blocked inside apply_controls (step limit, beta rules, pause).
+                    reason = "paused" if "paus" in blk.lower() else "blocked"
+                else:
+                    return
+            else:
+                low = (saf_sv or "").lower()
+                if "skrivintervall" in low:
+                    reason = "interval"
+                elif "larm" in low:
+                    reason = "alarm"
+                elif "utegivare" in low or "föråldrad" in low or "givare" in low:
+                    reason = "stale_sensor"
+                elif "paus" in low or "utanför nibepilot" in low:
+                    reason = "paused"
+                else:
+                    reason = "blocked"
+            gov.note_gate(reason, float(target), now, tz)
+        except Exception as exc:  # counters never break a cycle
+            logger.debug("Skrivvakt: kunde inte räkna spärr: %s", exc)
+
+    async def _report_governor_trips(self, cfg: Dict[str, Any], evaluation: Dict[str, Any]) -> None:
+        """v1.9.39: the hunting guard froze an offset. Log it and, in active
+        mode, raise an HA notice that says what happened and until when."""
+        trips = ((evaluation.get("governor") or {}).get("trips")) or []
+        if not trips:
+            return
+        tz = (cfg.get("location") or {}).get("time_zone")
+        mode = cfg.get("operation_mode", "simulation")
+        for trip in trips:
+            until = local_dt(float(trip["until_ts"]), tz).strftime("%H:%M")
+            sv = (
+                f"Pendlingsvakt: kurvjusteringen S{trip['system']} vände {trip['reversals']} gånger på "
+                f"{trip['window_h']:.0f} h utan att något planerat skäl ändrades. NibePilot fryser den på "
+                f"{float(trip['value']):+g} K, din grundförskjutning, till kl. {until}. Säkerhetsvakter "
+                "(elpatron, effektvakt, kallt hus) gäller fortfarande. Se beslutsloggen för vilka ändringar som pendlade."
+            )
+            en = (
+                f"Hunting guard: curve offset S{trip['system']} reversed {trip['reversals']} times in "
+                f"{trip['window_h']:.0f} h without a change in any planned reason. NibePilot holds it at "
+                f"{float(trip['value']):+g} K, your base offset, until {until}. Safety guards "
+                "(aux heater, peak power, cold house) still apply. See the decision log for the changes that hunted."
+            )
+            self.history_store.log_decision(mode, "safety", f"[Skrivvakt] {sv}", f"[Write governor] {en}")
+            if mode == "active":
+                try:
+                    await self.ha.create_notification(
+                        "NibePilot: pendlingsvakt / hunting guard", f"{sv}\n\n{en}", self.GOVERNOR_NOTIFICATION_ID
+                    )
+                except Exception as exc:  # a failed notice never blocks control
+                    logger.warning("Pendlingsvakt: kunde inte skapa HA-notis: %s", exc)
+
     def compressor_health(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
         cfg = self.config_store.get()
         tz = (cfg.get("location") or {}).get("time_zone")
@@ -804,6 +959,13 @@ class NibePilotApp:
         mode = cfg.get("operation_mode", "simulation")
         for c in new:
             self.history_store.log_decision(mode, "safety", c.get("message_sv", ""), c.get("message_en", ""))
+            # v1.9.39: the governor takes the pump's new value as its target.
+            key = str(c.get("key") or "")
+            if key.startswith("curve_offset_s") and key[-1:].isdigit():
+                try:
+                    self.engine.governor.sync(int(key[-1]), float(c.get("to")), float(c.get("ts") or time.time()))
+                except (TypeError, ValueError):
+                    pass
 
     def _handle_new_verify_failures(self, cfg: Dict[str, Any]) -> Dict[str, Any]:
         """v1.9.17: log new read-back failures; a failure on the S-series

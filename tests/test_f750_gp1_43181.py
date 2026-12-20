@@ -89,7 +89,7 @@ class TestF750Gp1Discovery(unittest.TestCase):
         self.assertEqual(m.get("supply_pump_speed"), GP1_43181)
 
     def test_other_models_keep_43437(self):
-        for model in ("f730", "f1245"):
+        for model in ("f1245",):  # upstream 1.9.38 (#61) moved F730 to 43181 too
             with self.subTest(model=model):
                 m = _discover(_f750_entities(), model)["matched_entities"]
                 self.assertEqual(m.get("supply_pump_speed"), EP14_43437)

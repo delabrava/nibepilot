@@ -550,6 +550,12 @@ REGISTER_HINTS: Dict[str, Dict[str, str]] = {
 # the connection's defaults, only when that model is selected. Keep in step
 # with _MODEL_DISCOVERY_OVERRIDES in ha_common.py.
 MODEL_REGISTER_HINTS: Dict[str, Dict[str, Dict[str, str]]] = {
+    # upstream 1.9.38 (#61): GP1 on F730 is 43181 too (same register file).
+    "f730": {
+        "nibegw": {
+            "supply_pump_speed": "43181",
+        },
+    },
     "f750": {
         "nibegw": {
             "supply_temp_s1": "40047",
@@ -562,6 +568,11 @@ MODEL_REGISTER_HINTS: Dict[str, Dict[str, Dict[str, str]]] = {
 # Keys are entity keys (field labels) or i18n keys (the short texts in the
 # pump schematic, e.g. "sch_supply").
 MODEL_ENTITY_LABELS: Dict[str, Dict[str, Dict[str, Dict[str, str]]]] = {
+    "f730": {
+        "nibegw": {
+            "supply_pump_speed": {"sv": "GP1 Cirkulationspump %", "en": "GP1 Circulation pump %"},
+        },
+    },
     "f750": {
         "nibegw": {
             "supply_temp_s1": {"sv": "BT61 Framledning S1", "en": "BT61 Supply S1"},
@@ -848,6 +859,9 @@ def cop_available(config: Optional[Dict[str, Any]]) -> bool:
     return elec_ok
 
 
+# v1.9.38 (#61): NibeGW registers that differ per model. F730/F750 run GP1
+# (charge pump) on 43181 "Chargepump speed"; 43437 "Supply Pump Speed EP14"
+# reads ~1 % there. Confirmed on a live F750; F730 shares the register file.
 def export_catalog_for_client() -> Dict[str, Any]:
     return copy.deepcopy({
         "models": PUMP_MODELS,

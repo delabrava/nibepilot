@@ -497,6 +497,12 @@ _MYUPLINK_DISCOVERY_RULES: Dict[str, List[str]] = {
 # for supply_temp_s1). On a Nibe F750 the supply/return lines that matter
 # are 40047 (BT61) and 40048 (BT62), not 40008 (BT2) / 40012 (BT3).
 _MODEL_DISCOVERY_OVERRIDES: Dict[str, Dict[str, Dict[str, List[str]]]] = {
+    # upstream 1.9.38 (#61): F730 shares the F750 register file, GP1 = 43181.
+    "f730": {
+        "nibegw": {
+            "supply_pump_speed": [r"(?<![0-9])43181(?![0-9])"],
+        },
+    },
     "f750": {
         "nibegw": {
             "supply_temp_s1": [r"(?<![0-9])40047(?![0-9])"],

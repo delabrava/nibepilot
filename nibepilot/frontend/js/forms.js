@@ -728,6 +728,12 @@
           ["fixed", t("opt_pmode_fixed")],
           ["hybrid", t("opt_pmode_hybrid")],
         ]) +
+        selectField("price.aggressiveness", "lbl_aggressiveness", c.price.aggressiveness || "auto", [
+          ["auto", t("opt_aggr_auto")],
+          ["cautious", t("opt_aggr_cautious")],
+          ["normal", t("opt_aggr_normal")],
+          ["active", t("opt_aggr_active")],
+        ], "desc_aggressiveness") +
         (showFixedThresholds
           ? `<div class="info-box-section" style="margin-top:0;">` +
             sliderField("price.fixed_very_cheap_sek", "lbl_fix_vcheap", c.price.fixed_very_cheap_sek ?? 0.30, 0.0, 2.5, 0.05, " kr") +
@@ -831,7 +837,7 @@
       ]) +
       sliderField("safety.min_write_interval_min", "lbl_write_int", c.safety.min_write_interval_min, 1, 30, 1, " min") +
       sliderField("safety.max_offset_change_per_write", "lbl_max_step_write", c.safety.max_offset_change_per_write || 1, 0.5, 4, 0.5, " K") +
-      sliderField("safety.max_offset_kelvin_per_day", "lbl_max_kelvin_day", c.safety.max_offset_kelvin_per_day ?? 24, 8, 64, 2, " K", false, "desc_max_kelvin_day") +
+      sliderField("safety.max_offset_kelvin_per_day", "lbl_max_kelvin_day", c.safety.max_offset_kelvin_per_day ?? 40, 8, 64, 2, " K", false, "desc_max_kelvin_day") +
       `</div>`;
     // fork 1.9.37.2: "Skydd mot dubbel styrning" and the Smart heater guard
     // (with its settings) are hidden. Their config values are kept as is.
@@ -1037,7 +1043,8 @@
       modelSpec.recommended_heater_drop_block &&
       modelSpec.recommended_balance_temp_c !== null &&
       modelSpec.recommended_balance_temp_c !== undefined &&
-      !(c.price && c.price.block_price_drop_when_cold)
+      // v1.9.38 (#59): hide once the guard and its price-cut pause are both on.
+      !(c.safety && c.safety.heater_guard_enabled && c.safety.heater_guard_block_price_drop !== false)
         ? `<div class="helper-note" style="margin-top: 8px;">💡 ${escapeHtml(t("model_balance_tip").replace("{temp}", String(modelSpec.recommended_balance_temp_c)))}</div>`
         : "";
 
