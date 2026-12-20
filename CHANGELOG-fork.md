@@ -327,9 +327,43 @@ avgiven effekt i realtid, så COP måste räknas fram.
   snarare för lågt än för högt. Värdet döljs eller markeras under
   avfrostning och de första 10 minuterna efter en kompressorstart, när
   temperaturerna inte har stabiliserats.
-- *Energi-COP* över en period från skillnaden i pumpens räknare: värme
-  delat med kompressorns el. Fläktar, cirkulationspump och elpatron ingår
-  inte. Kräver att alla fyra räknare är mappade.
+- *Energi-COP* över tid bygger på pumpens egna energiräknare. Pumpen
+  summerar själv hur mycket värme kompressorn har levererat och hur mycket
+  el den har dragit, och räknarna ökar hela tiden. NibePilot läser fyra av
+  dem:
+  - *Värmemängd, kompressor, värme*: värme som kompressorn gett till
+    uppvärmningen.
+  - *Värmemängd, kompressor, varmvatten*: värme som kompressorn gett till
+    varmvattnet.
+  - *Kompressorns energi totalt*: kompressorns el för både värme och
+    varmvatten.
+  - *Kompressorns energi varmvatten*: den del av elen som gått till
+    varmvattnet.
+
+  Vid varje avläsning sparas räknarnas ställning. *COP senaste 24 h* tar
+  varje räknares nyaste värde minus dess värde för 24 timmar sedan. *COP
+  per period* (7, 30, 180 och 365 dagar) summerar en skillnad per dag,
+  alltså dagens högsta ställning minus föregående dags högsta, så att
+  ingen energi tappas över midnatt. En dag räknas bara om alla fyra
+  räknare har värden, och en räknare som har gått bakåt gör att dagen
+  hoppas över.
+
+  Ur skillnaderna räknas tre värden:
+  - Uppvärmning: värme till uppvärmning / (el totalt − el till varmvatten)
+  - Varmvatten: värme till varmvatten / el till varmvatten
+  - Totalt: (värme till uppvärmning + värme till varmvatten) / el totalt
+
+  *Exempel* för ett dygn: Räknarna har ökat med 30 kWh värme till
+  uppvärmning och 6 kWh till varmvatten. Kompressorn har dragit 11 kWh el,
+  varav 2,5 kWh till varmvatten.
+  - Uppvärmning: 30 / (11 − 2,5) = 30 / 8,5 ≈ 3,5
+  - Varmvatten: 6 / 2,5 = 2,4
+  - Totalt: 36 / 11 ≈ 3,3
+
+  Det är kompressorns COP. Elen för fläktar, cirkulationspump och elpatron
+  ingår inte, och inte heller värmen från elpatronen, så hela systemets
+  COP blir något lägre. Hur pumpen mäter värmemängden har vi inte
+  bekräftat. COP visas inte när elen i perioden är under 0,05 kWh.
 - Räknarna sparas i historiken så att perioder kan räknas i efterhand.
   Ingenting här styr pumpen.
 
