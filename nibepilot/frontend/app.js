@@ -133,6 +133,7 @@
     NP.drawHistoryChart();
     if (NP.drawIndoorChart) NP.drawIndoorChart();
     if (NP.drawWeatherChart) NP.drawWeatherChart();
+    if (NP.drawAirAirChart) NP.drawAirAirChart();
     if (NP.drawDailyHistoryChart) NP.drawDailyHistoryChart();
   }
 
@@ -167,6 +168,9 @@
     // tab opens (fetched on demand only, never on the 25 s poll).
     if (tabName === "entities" && typeof NP.refreshInactiveEntitiesBanner === "function") {
       NP.refreshInactiveEntitiesBanner();
+    }
+    if (tabName === "airair" && typeof NP.renderAirAirView === "function") {
+      NP.renderAirAirView();
     }
     if (tabName === "diagnostics" && typeof NP.refreshWeeklyReport === "function") {
       NP.refreshWeeklyReport();
@@ -306,6 +310,8 @@
     "co2_sensor",
     "humidity_sensor",
     "away_mode_entity",
+    "air_air_climate",
+    "air_air_quiet_entity",
   ]);
 
   // v1.9.22: zero-hit text; names the number of disabled Nibe entities
@@ -1430,6 +1436,7 @@
       });
     }
     renderStrip("indoorLiveStrip", indoorStripItems);
+    if (NP.renderAirAirView) NP.renderAirAirView();
     const blockedZones = (ev.combined && ev.combined.curve_blocked_zones) || [];
     if (blockedZones.length) {
       const indoorEl = document.getElementById("indoorLiveStrip");

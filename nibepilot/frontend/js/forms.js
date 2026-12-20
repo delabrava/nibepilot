@@ -396,6 +396,9 @@
       ["home", "co2_sensor", t("ent_co2"), hasVent || mapped("co2_sensor")],
       ["home", "humidity_sensor", t("ent_humidity"), hasVent || mapped("humidity_sensor")],
       ["home", "away_mode_entity", t("ent_away"), true],
+      // fork 1.9.41.3: air-air heat pump, read only (shown in the indoor chart).
+      ["home", "air_air_climate", t("ent_air_air"), true],
+      ["home", "air_air_quiet_entity", t("ent_air_air_quiet"), true],
     ];
 
     return defs;

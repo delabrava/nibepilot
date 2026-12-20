@@ -468,6 +468,12 @@
     if (entKey === "weather_entity") {
       return (e) => e && e.domain === "weather";
     }
+    if (entKey === "air_air_climate") {
+      return (e) => e && e.domain === "climate";
+    }
+    if (entKey === "air_air_quiet_entity") {
+      return (e) => e && ["input_boolean", "switch", "binary_sensor", "schedule"].includes(e.domain);
+    }
     if (entKey === "away_mode_entity") {
       return (e) =>
         e && ["input_boolean", "switch", "binary_sensor", "person", "select"].includes(e.domain);
