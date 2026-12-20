@@ -65,6 +65,7 @@ ser en ny version när forken ändras:
 | 1.9.40.1 | 2026-12-20 | Synk med upstream 1.9.38–1.9.40 (`e684a54`): skrivvakt med hålltid och pendlingsvakt, timplan för elpris, tempo per pumptyp, ingen falsk "ändrad utanför NibePilot" efter omstart, GP1 43181 även i upstream. Dygnstaket 16 K höjs automatiskt till 40 K. Plus snabbare sänkning vid kamin och sol och tempot under Inomhus (del 9) |
 | 1.9.40.2 | 2026-12-20 | Kompressorfrekvens, luftflöde och elpatron i Nyckelvärden (del 10) |
 | 1.9.40.3 | 2026-12-20 | Brytare: pendlingsvakten låser eller bara meddelar (del 11) |
+| 1.9.41.1 | 2026-12-20 | Synk med upstream 1.9.41 (`138e0db`): elprisets timplan jämför varje timme med priserna ±24 h runt den i stället för med kalenderdygnet, och beslutsloggen visar timpris och median. Påverkar bara prisstyrningen. Inga ändringar i forkens funktioner |
 
 ---
 
@@ -506,4 +507,3 @@ igenom och texten i logg och HA-notis.
   prisstyrning (utkast finns, inte skickat).
 - COP med flödesmätaren BF1 (EP14) och en jämförelse mellan de tre
   sätten att räkna COP.
-- `test_fork_version` behöver uppdateras till aktuell version.
