@@ -301,11 +301,30 @@ avgiven effekt i realtid, så COP måste räknas fram.
   luftflöde (`40050`), avgiven värme från kompressorn för värme (`44308`)
   och varmvatten (`44306`), och kompressorns elenergi totalt (`43144`) och
   för varmvatten (`43305`).
-- *Momentan COP* från luftsidan: luftflöde × (BT20 − BT21) × 0,000365 kW
-  per m³/h och K, plus eleffekten, delat med eleffekten. Konstanten kommer
-  från en hjälpare i Home Assistant. Värme från kondens syns inte, och
-  värdet döljs eller markeras under avfrostning och de första 10 minuterna
-  efter en kompressorstart.
+- *Momentan COP* från luftsidan bygger på en energibalans. Det pumpen
+  avger som värme är den värme kompressorn tar ur frånluften plus den el
+  kompressorn drar, eftersom elen också blir värme. COP är avgiven värme
+  delat med el.
+
+  Värmen ur luften räknas som luftflöde × hur mycket luften kyls av
+  (frånluft BT20 minus avluft BT21) × luftens värmekapacitet per
+  kubikmeter. En kubikmeter luft väger ungefär 1,2 kg, och det går åt
+  ungefär 1,005 kJ för att ändra 1 kg luft en grad. Det blir 1,2 kJ per
+  kubikmeter och grad. Flödet anges per timme, så man delar med 3 600
+  sekunder och får ungefär 0,000335 kW per m³/h och grad. NibePilot
+  använder 0,000365, alltså cirka 9 % mer.
+
+  *Exempel:* Luftflödet är 180 m³/h, frånluften 22 °C och avluften 3 °C,
+  och kompressorn drar 0,60 kW.
+  - Värme ur luften: 180 × 19 × 0,000365 ≈ 1,25 kW.
+  - Avgiven värme: 1,25 + 0,60 = 1,85 kW.
+  - COP: 1,85 / 0,60 ≈ 3,1.
+
+  Kondens ingår inte i beräkningen. När fukten i frånluften fälls ut på
+  förångaren avges extra värme som inte syns i temperaturen, så COP blir
+  snarare för lågt än för högt. Värdet döljs eller markeras under
+  avfrostning och de första 10 minuterna efter en kompressorstart, när
+  temperaturerna inte har stabiliserats.
 - *Energi-COP* över en period från skillnaden i pumpens räknare: värme
   delat med kompressorns el. Fläktar, cirkulationspump och elpatron ingår
   inte. Kräver att alla fyra räknare är mappade.
