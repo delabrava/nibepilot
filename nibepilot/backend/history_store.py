@@ -1315,9 +1315,14 @@ class HistoryStore:
             writer.writerow(row_vals)
         return "\ufeff" + buf.getvalue()
 
-    def clear_logs(self) -> None:
+    def clear_logs(self, category: Optional[str] = None) -> int:
+        """Delete decision-log rows; only one category when given (fork 1.9.41.5)."""
         with self._conn_ctx() as conn:
-            conn.execute("DELETE FROM decision_log")
+            if category:
+                cur = conn.execute("DELETE FROM decision_log WHERE category = ?", (category,))
+            else:
+                cur = conn.execute("DELETE FROM decision_log")
+            return int(cur.rowcount or 0)
 
     def get_logs(self, limit: int = 60, category: Optional[str] = None) -> List[Dict[str, Any]]:
         lim = max(1, min(limit, 200))

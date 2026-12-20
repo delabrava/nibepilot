@@ -2287,6 +2287,11 @@ async def route_request(
         # Fork 1.9.41.3: logged changes of the air-air heat pump (read only).
         return _json_response({"logs": app.history_store.get_logs(limit=50, category="air_air")})
 
+    if path == "/api/air_air/log/clear" and method == "POST":
+        # Fork 1.9.41.5: clear only the air-air change log (e.g. after manual tests).
+        removed = app.history_store.clear_logs(category="air_air")
+        return _json_response({"ok": True, "removed": removed, "logs": []})
+
     if path == "/api/cop/history" and method == "GET":
         # Fork 1.9.41.2: both COP measures per bar for the Overview COP card.
         period = (query.get("period") or ["24h"])[0]

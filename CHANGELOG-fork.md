@@ -22,7 +22,7 @@ backend, UI och tester.
 | 10. Fler nyckelvärden i Översikten | 1.9.40.2 | `644e43c`, `4f2a04e` | `tests/test_kpi_compressor_airflow_heater.py` | 5 |
 | 11. Pendlingsvakt utan låsning | 1.9.40.3 | se del 11 | `tests/test_hunting_freeze_switch.py` | 7 |
 | 12. COP-kort i Översikten | 1.9.41.2 | se del 12 | `tests/test_cop_card.py` | 17 |
-| 13. Luft-luftvärmepump: visa och logga | 1.9.41.3–1.9.41.4 | se del 13 | `tests/test_air_air_view.py` | 20 |
+| 13. Luft-luftvärmepump: visa och logga | 1.9.41.3–1.9.41.5 | se del 13 | `tests/test_air_air_view.py` | 22 |
 
 Köra testerna:
 
@@ -71,6 +71,7 @@ ser en ny version när forken ändras:
 | 1.9.41.2 | 2026-12-20 | COP-kort i Översikten: luftsidan mot energiräknarna per timme, dygn och månad (del 12) |
 | 1.9.41.3 | 2026-12-20 | Egen sida för luft-luftvärmepumpen: läge, börvärde och fläkt visas och loggas bredvid innegivaren, ingen styrning (del 13) |
 | 1.9.41.4 | 2026-12-20 | Luft-luftvärmepumpens börvärde, egen givare, läge och fläkt finns med i *7d Rådata (CSV)* (del 13) |
+| 1.9.41.5 | 2026-12-20 | Knappen *Rensa loggen* på luft-luftsidan tar bort loggade ändringar, till exempel efter manuella prov (del 13) |
 
 ---
 
@@ -655,6 +656,9 @@ NibePilots kurvjustering gör samtidigt.
   tidsaxel. Peka i grafen för alla värden vid en tidpunkt.
 - Lista över loggade ändringar. Ändringarna syns också under filtret
   *Styrning* i *Diagnostik & Logg*.
+- Från 1.9.41.5 tar knappen *Rensa loggen* bort alla loggade ändringar
+  för luft-luftvärmepumpen efter en bekräftelse. Övriga loggrader och
+  historiken i grafen påverkas inte.
 - Entiteten väljs under *System & Entiteter → Husets givare*. Utan vald
   entitet visar sidan var den väljs.
 
