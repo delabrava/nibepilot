@@ -1988,6 +1988,7 @@
         </div>` : ""}`;
     }
     NP.renderEnergyWindows();
+    if (NP.renderCopCard) NP.renderCopCard();
   }
 
 

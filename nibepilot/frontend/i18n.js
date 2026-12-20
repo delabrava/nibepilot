@@ -765,6 +765,18 @@ window.NIBEPILOT_I18N = {
     cop_heat_elec: "{heat} kWh värme · {elec} kWh el",
     cop_split: "värme {heat} · varmvatten {hw}",
     cop_counter_note: "Från pumpens egna räknare: värme från kompressorn delat med kompressorns el. Fläktar, pumpar och elpatron ingår inte, så husets verkliga COP är något lägre.",
+    cop_card_title: "COP",
+    cop_experimental_chip: "Experimentell",
+    cop_card_sub: "Värme per kWh el. Två sätt att räkna, sida vid sida.",
+    cop_experimental_note: "Experimentell: värdena är teoretiska uppskattningar och inte jämförda mot någon mätning. Beräkningen kan ändras.",
+    cop_period_24h: "24h",
+    cop_period_week: "Vecka",
+    cop_period_month: "Månad",
+    cop_period_year: "År",
+    cop_method_air: "Luftsidan",
+    cop_method_energy: "Energiräknare",
+    cop_diff: "{pct} mot energiräknarna",
+    cop_chart_empty: "Ingen COP i perioden ännu",
     heater_kwh_est: "uppskattat",
     beta_title: "NibePilot • F750 är en beta",
     beta_p1: "NibePilot • F750 är en fork av NibePilot, anpassad för och provad på en Nibe F750 via NibeGW. Originalet byggs för en F1245 (bergvärme). Andra pumpar fungerar som i originalet men testas inte här.",
@@ -1606,6 +1618,18 @@ window.NIBEPILOT_I18N = {
     cop_heat_elec: "{heat} kWh heat · {elec} kWh electricity",
     cop_split: "heating {heat} · hot water {hw}",
     cop_counter_note: "From the pump's own counters: heat from the compressor divided by the compressor's electricity. Fans, pumps and the immersion heater are not included, so the house's real COP is somewhat lower.",
+    cop_card_title: "COP",
+    cop_experimental_chip: "Experimental",
+    cop_card_sub: "Heat per kWh of electricity. Two ways to compute it, side by side.",
+    cop_experimental_note: "Experimental: the values are theoretical estimates and not checked against any measurement. The calculation may change.",
+    cop_period_24h: "24h",
+    cop_period_week: "Week",
+    cop_period_month: "Month",
+    cop_period_year: "Year",
+    cop_method_air: "Air side",
+    cop_method_energy: "Energy counters",
+    cop_diff: "{pct} vs the energy counters",
+    cop_chart_empty: "No COP in this period yet",
     heater_kwh_est: "estimated",
     beta_title: "NibePilot • F750 is a beta",
     beta_p1: "NibePilot • F750 is a fork of NibePilot, adapted for and tried on a Nibe F750 through NibeGW. The original is built for an F1245 (ground source). Other pumps work as in the original but are not tested here.",
@@ -1729,6 +1753,24 @@ window.NIBEPILOT_HELP = {
       what: "Visar måndag till söndag. Överst när ditt hushåll brukar tappa varmvatten (inlärt fall i BT6).",
       on: "Under: planerad laddtemperatur per timme. Gröna timmar är de billigaste som valts före förbrukningstopparna; samma timmar är grönmarkerade överst.",
       tip: "Tips: Den streckade linjen visar vilken timme i veckan det är nu."
+    },
+    "cop.chart": {
+      title: "Så läser du COP-diagrammet",
+      what: "Varje stapelpar är en timme (24h), ett dygn (Vecka, Månad) eller en månad (År). Vänster stapel är COP räknat från luftsidan, höger från pumpens egna energiräknare. Rutorna ovanför gäller hela perioden.",
+      on: "COP för en stapel är all avgiven värme delat med all el under den tiden, inte ett medel av ögonblicksvärden. En stapel saknas när det inte finns mätdata, eller när kompressorn har dragit mindre än 0,05 kWh.",
+      tip: "Experimentell: värdena är teoretiska uppskattningar och inte jämförda mot någon mätning. Beräkningen kan ändras. Peka på en stapel för värme och el i kWh."
+    },
+    "cop.air": {
+      title: "COP från luftsidan",
+      what: "Bygger på en energibalans. Det pumpen avger som värme är den värme kompressorn tar ur frånluften plus den el kompressorn drar, eftersom elen också blir värme. COP är avgiven värme delat med el.\n\nVärmen ur luften räknas som luftflöde × hur mycket luften kyls av (frånluft BT20 minus avluft BT21) × luftens värmekapacitet per kubikmeter. En kubikmeter luft väger ungefär 1,2 kg, och det går åt ungefär 1,005 kJ för att ändra 1 kg luft en grad. Det blir 1,2 kJ per kubikmeter och grad. Flödet anges per timme, så man delar med 3 600 sekunder och får ungefär 0,000335 kW per m³/h och grad. NibePilot använder 0,000365, alltså cirka 9 % mer. Konstanten kommer från Eltipsarens formel P = L × (Tf − Ta) × 0,000365.",
+      on: "Exempel: Luftflödet är 180 m³/h, frånluften 22 °C och avluften 3 °C, och kompressorn drar 0,60 kW.\n• Värme ur luften: 180 × 19 × 0,000365 ≈ 1,25 kW.\n• Avgiven värme: 1,25 + 0,60 = 1,85 kW.\n• COP: 1,85 / 0,60 ≈ 3,1.\n\nI diagrammet summeras värmen ur luften och elen för varje minut kompressorn går. Under avfrostning räknas elen men ingen värme ur luften.",
+      tip: "Kondens ingår inte i beräkningen. När fukten i frånluften fälls ut på förångaren avges extra värme som inte syns i temperaturen, så COP blir snarare för lågt än för högt."
+    },
+    "cop.energy": {
+      title: "COP från pumpens energiräknare",
+      what: "Pumpen summerar själv hur mycket värme kompressorn har levererat och hur mycket el den har dragit, och räknarna ökar hela tiden. NibePilot läser fyra av dem:\n• Värmemängd, kompressor, värme: värme som kompressorn gett till uppvärmningen.\n• Värmemängd, kompressor, varmvatten: värme som kompressorn gett till varmvattnet.\n• Kompressorns energi totalt: kompressorns el för både värme och varmvatten.\n• Kompressorns energi varmvatten: den del av elen som gått till varmvattnet.\n\nVid varje avläsning sparas räknarnas ställning. En stapel är hur mycket räknarna har ökat under timmen, dygnet eller månaden. Ett dygn räknas bara om alla fyra räknare har värden, och en räknare som har gått bakåt gör att dygnet hoppas över.\n\nUr skillnaderna räknas tre värden:\n• Uppvärmning: värme till uppvärmning / (el totalt − el till varmvatten)\n• Varmvatten: värme till varmvatten / el till varmvatten\n• Totalt: (värme till uppvärmning + värme till varmvatten) / el totalt. Det är det som visas i staplarna.",
+      on: "Exempel för ett dygn: Räknarna har ökat med 30 kWh värme till uppvärmning och 6 kWh till varmvatten. Kompressorn har dragit 11 kWh el, varav 2,5 kWh till varmvatten.\n• Uppvärmning: 30 / (11 − 2,5) = 30 / 8,5 ≈ 3,5\n• Varmvatten: 6 / 2,5 = 2,4\n• Totalt: 36 / 11 ≈ 3,3",
+      tip: "Det är kompressorns COP. Elen för fläktar, cirkulationspump och elpatron ingår inte, och inte heller värmen från elpatronen, så hela systemets COP blir något lägre. Hur pumpen mäter värmemängden har vi inte bekräftat. Räknarna visar värme i hela tiondels kWh, så enskilda timstaplar kan hoppa lite."
     },
     "chart_history": {
       title: "Så läser du drifthistoriken",
@@ -2003,6 +2045,24 @@ window.NIBEPILOT_HELP = {
       what: "Shows Monday to Sunday. Top: when your household usually draws hot water (learned BT6 drop).",
       on: "Below: planned charge temperature per hour. Green hours are the cheapest ones chosen before the usage peaks; the same hours are shaded green on top.",
       tip: "Tip: The dashed line marks the current hour of the week."
+    },
+    "cop.chart": {
+      title: "How to read the COP chart",
+      what: "Each pair of bars is one hour (24h), one day (Week, Month) or one month (Year). The left bar is COP from the air side, the right one from the pump's own energy counters. The boxes above cover the whole period.",
+      on: "A bar's COP is all heat delivered divided by all electricity in that time, not an average of instant values. A bar is missing when there is no data, or when the compressor used less than 0.05 kWh.",
+      tip: "Experimental: the values are theoretical estimates and not checked against any measurement. The calculation may change. Point at a bar for heat and electricity in kWh."
+    },
+    "cop.air": {
+      title: "COP from the air side",
+      what: "Based on an energy balance. The heat the pump delivers is the heat the compressor takes from the exhaust air plus the electricity the compressor uses, since that electricity also ends up as heat. COP is heat delivered divided by electricity.\n\nThe heat from the air is air flow × how much the air is cooled (exhaust BT20 minus extract BT21) × the heat capacity of air per cubic metre. A cubic metre of air weighs about 1.2 kg, and it takes about 1.005 kJ to change 1 kg of air by one degree. That is 1.2 kJ per cubic metre and degree. The flow is per hour, so divide by 3,600 seconds: about 0.000335 kW per m³/h and degree. NibePilot uses 0.000365, about 9 % more. The constant comes from Eltipsaren's formula P = L × (Tf − Ta) × 0.000365.",
+      on: "Example: the air flow is 180 m³/h, exhaust air 22 °C and extract air 3 °C, and the compressor uses 0.60 kW.\n• Heat from the air: 180 × 19 × 0.000365 ≈ 1.25 kW.\n• Heat delivered: 1.25 + 0.60 = 1.85 kW.\n• COP: 1.85 / 0.60 ≈ 3.1.\n\nIn the chart the heat from the air and the electricity are summed for every minute the compressor runs. During a defrost the electricity counts but no heat from the air.",
+      tip: "Condensation is not included. When moisture in the exhaust air condenses on the evaporator it releases extra heat that does not show in the temperature, so the COP is more likely too low than too high."
+    },
+    "cop.energy": {
+      title: "COP from the pump's energy counters",
+      what: "The pump itself adds up how much heat the compressor has delivered and how much electricity it has used, and the counters keep growing. NibePilot reads four of them:\n• Heat from compressor, heating: heat the compressor gave to space heating.\n• Heat from compressor, hot water: heat the compressor gave to hot water.\n• Compressor energy total: the compressor's electricity for both.\n• Compressor energy hot water: the part of it used for hot water.\n\nThe counters are stored at every reading. A bar is how much they grew during the hour, day or month. A day counts only when all four counters have values, and a counter that went back makes the day be skipped.\n\nThree values come from the differences:\n• Heating: heat to heating / (electricity total − electricity for hot water)\n• Hot water: heat to hot water / electricity for hot water\n• Total: (heat to heating + heat to hot water) / electricity total. The bars show this one.",
+      on: "Example for one day: the counters grew by 30 kWh heat to heating and 6 kWh to hot water. The compressor used 11 kWh, of which 2.5 kWh for hot water.\n• Heating: 30 / (11 − 2.5) = 30 / 8.5 ≈ 3.5\n• Hot water: 6 / 2.5 = 2.4\n• Total: 36 / 11 ≈ 3.3",
+      tip: "This is the compressor's COP. Fans, circulation pump and immersion heater electricity are not included, nor the heater's heat, so the whole system's COP is somewhat lower. How the pump measures the heat is not confirmed. The counters show heat in tenths of a kWh, so single hourly bars can jump a little."
     },
     "chart_history": {
       title: "How to read the operating history",

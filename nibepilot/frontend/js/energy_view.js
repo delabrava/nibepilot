@@ -173,25 +173,7 @@
         (since ? ` · <button type="button" class="btn-link" data-energy-reset="all">${escapeHtml(t("energy_show_all_btn"))}</button>` : "");
     }
 
-    // --- COP (pump efficiency). Shown only where the pump reports it:
-    // cop_available true and at least one window with a COP value.
-    // Missing COP is hidden silently — no warning, no demand text.
-    const copGrid = document.getElementById("copWindowsGrid");
-    if (copGrid) {
-      const copWins = st.cop_windows || null;
-      const hasCop =
-        st.cop_available === true &&
-        copWins &&
-        ENERGY_WINDOWS.some(([key]) => {
-          const w = copWins[key];
-          return w && w.cop !== null && w.cop !== undefined && !Number.isNaN(Number(w.cop));
-        });
-      copGrid.innerHTML = hasCop
-        ? `<div class="energy-win-group-label">${escapeHtml(t("cop_windows_title"))}</div>
-          <div class="energy-win-grid">${relevantWindows(copWins).map(([key, lbl]) => copWindowCardHtml(lbl, copWins[key])).join("")}</div>
-          <div class="energy-win-note">${escapeHtml(t("cop_counter_note"))}</div>`
-        : "";
-    }
+    // Fork 1.9.41.2: COP moved to its own card (cop_view.js).
 
     // --- Electricity use: house + pump. Silent hiding when unmeasured. ---
     const consGrid = document.getElementById("consumptionWindowsGrid");

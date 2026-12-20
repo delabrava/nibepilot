@@ -254,8 +254,36 @@
           </div>
         </div>
         <div id="heaterWindowsGrid"></div>
-        <div id="copWindowsGrid" style="margin-top: 14px;"></div>
         <div id="consumptionWindowsGrid" style="margin-top: 14px;"></div>
+      </div>
+
+      <!-- Fork 1.9.41.2: COP card, air side vs the pump's energy counters -->
+      <div class="card" id="copCard" style="margin-top: 16px; display: none;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title"><span data-i18n="cop_card_title">COP</span> <span class="chip chip-experimental" data-i18n="cop_experimental_chip">Experimentell</span></h2>
+            <div class="card-subtitle" data-i18n="cop_card_sub">Värme per kWh el. Två sätt att räkna, sida vid sida.</div>
+          </div>
+          <button class="help-badge" type="button" data-help-key="cop.chart" title="?">?</button>
+        </div>
+        <div class="energy-win-note is-warn cop-experimental-note" data-i18n="cop_experimental_note">Experimentell: värdena är teoretiska uppskattningar och inte jämförda mot någon mätning. Beräkningen kan ändras.</div>
+        <div class="cop-toolbar">
+          <div class="segmented" id="copPeriodSegmented">
+            <button type="button" class="seg-btn active" data-cop-period="24h" data-i18n="cop_period_24h">24h</button>
+            <button type="button" class="seg-btn" data-cop-period="week" data-i18n="cop_period_week">Vecka</button>
+            <button type="button" class="seg-btn" data-cop-period="month" data-i18n="cop_period_month">Månad</button>
+            <button type="button" class="seg-btn" data-cop-period="year" data-i18n="cop_period_year">År</button>
+          </div>
+        </div>
+        <div id="copTotals"></div>
+        <div class="chart-legend cop-legend">
+          <span class="legend-item"><span class="legend-swatch" data-ck="outdoor"></span><span data-i18n="cop_method_air">Luftsidan</span><button class="help-badge" type="button" data-help-key="cop.air" title="?">?</button></span>
+          <span class="legend-item"><span class="legend-swatch" data-ck="offset"></span><span data-i18n="cop_method_energy">Energiräknare</span><button class="help-badge" type="button" data-help-key="cop.energy" title="?">?</button></span>
+        </div>
+        <div class="chart-container cop-chart-container">
+          <canvas id="copCanvas"></canvas>
+          <div class="chart-tooltip" id="copTooltip"></div>
+        </div>
       </div>
     </section>
 
@@ -1022,6 +1050,7 @@
   <script src="./js/forms.js"></script>
   <script src="./js/weekly.js"></script>
   <script src="./js/energy_view.js"></script>
+  <script src="./js/cop_view.js"></script>
   <script src="./js/diagnostics_view.js"></script>
   <script src="./js/pump_controls.js"></script>
   <script src="./js/myuplink_check.js"></script>
