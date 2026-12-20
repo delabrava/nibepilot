@@ -26,8 +26,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-# kW per (m3/h x K): from the user's own HA helper (0.000365). Dry air at
-# 20 °C gives about 0.000335 (1.2 kg/m3 x 1.005 kJ/kgK / 3600).
+# kW per (m3/h x K). Dry air at 20 °C gives about 0.000335
+# (1.2 kg/m3 x 1.005 kJ/kgK / 3600); this value is about 9 % higher.
 AIR_KW_PER_M3H_K = 0.000365
 
 # Below this compressor input (kW) the compressor is treated as stopped.
