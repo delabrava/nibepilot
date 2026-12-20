@@ -135,6 +135,14 @@ class TestHistory(unittest.TestCase):
         self.assertEqual(row["aa_mode"], "heat")
         self.assertEqual(row["aa_fan_mode"], "quiet")
 
+    def test_raw_csv_has_air_air_columns(self):
+        self._sample(temperature=20, current=21.4, fan="quiet")
+        csv_text = self.hs.export_telemetry_csv(hours=1)
+        header = csv_text.lstrip("\ufeff").splitlines()[0].split(",")
+        for col in ("aa_setpoint", "aa_current_temp", "aa_mode", "aa_fan_mode"):
+            self.assertIn(col, header)
+        self.assertIn("quiet", csv_text.splitlines()[1])
+
     def test_changes_logged_not_first_sample(self):
         self._sample(temperature=18)
         self.assertEqual(self.hs.get_logs(category="air_air"), [])
