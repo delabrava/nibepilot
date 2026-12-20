@@ -18,11 +18,12 @@ backend, UI och tester.
 | 6. Elpriset visas utan prisstyrning | 1.9.37.5 | `1ecc977`, `1525119`, `7e15a9b` | `tests/test_price_display_without_control.py` | 7 |
 | 7. Enklare gränssnitt | 1.9.37.2–1.9.37.12 | se avsnittet | – | – |
 | 8. Namnbyte och projektinformation | 1.9.37.10–1.9.37.11 | `5438874`, `1e3c57c`, `d81bcfa`, `74e9f99`, `b395903` | – | – |
+| 9. Snabbare sänkning vid kamin och sol, tempot utan elpris | 1.9.40.1 | `3a2513f`, `607eff3`, `bb0c3f5` | `tests/test_fork_warm_fast.py` | 5 |
 
 Köra testerna:
 
 ```sh
-python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py
+python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py
 ```
 
 `test_price_display_without_control.py::test_fork_version` kontrollerar
@@ -59,6 +60,7 @@ ser en ny version när forken ändras:
 | 1.9.37.10 | 2026-12-19 | Namnbyte till NibePilot • F750 (del 8) |
 | 1.9.37.11 | 2026-12-19 | README, DOCS, betatext och skärmdumpar för forken (del 8) |
 | 1.9.37.12 | 2026-12-19 | Enklare gränssnitt: Totala gränser under Avancerat, inomhusgrafen först (del 7) |
+| 1.9.40.1 | 2026-12-20 | Synk med upstream 1.9.38–1.9.40 (`e684a54`): skrivvakt med hålltid och pendlingsvakt, timplan för elpris, tempo per pumptyp, ingen falsk "ändrad utanför NibePilot" efter omstart, GP1 43181 även i upstream. Dygnstaket 16 K höjs automatiskt till 40 K. Plus snabbare sänkning vid kamin och sol och tempot under Inomhus (del 9) |
 
 ---
 
@@ -397,9 +399,50 @@ Gränssnittet är anpassat för mobilen först.
 
 ---
 
+## 9. Snabbare sänkning vid kamin och sol, tempot utan elpris
+
+### Bakgrund
+
+Upstream 1.9.39 införde *Styrningens tempo*. På *Auto* får frånluft, och
+därmed F750, nivån *Försiktig*: innegivaren snittas över 60 min (förut
+15 min) och ett nytt mål godtas tidigast 75 min efter det förra. Det gör
+regleringen lugnare, men när det blir varmt av kamin eller sol kommer
+sänkningen sent. Valet låg dessutom under Elpris och syntes bara med
+prisstyrningen på, trots att det gäller all kurvjustering.
+
+### Vad som ändrats
+
+- **Backend** (`3a2513f`, `controller.py`, `config_store.py`): ny
+  inställning `indoor.warm_fast_enabled` (standard på). När
+  15-minuterssnittet är högre än tempots snitt och ligger över målet
+  utanför dödzonen räknas inne-termen på 15-minuterssnittet, och en
+  sänkning går förbi hålltiden, på samma sätt som upstreams undantag för
+  kallt hus. Var gränsen går styrs som förut av förstärkning och dödzon
+  (0,55 ÷ förstärkning med hela kurvsteg: 1,0 ger 0,55 °C, 1,1 ger
+  0,50 °C). Höjningar följer tempot. Beslutsloggen visar
+  "Varmt hus: snitt 15 min … → snabb sänkning tillåten".
+- **UI** (`607eff3`, `forms.js`, `i18n.js`): *Styrningens tempo* ligger
+  under *Inomhus → Avancerad finjustering*, tillsammans med valet
+  *Snabbare sänkning när det är för varmt inne*. ?-rutan har ett
+  räkneexempel med förstärkning 1,0 och 1,1.
+- **Tester** (`bb0c3f5`): `tests/test_fork_warm_fast.py`. I
+  `test_fix_1939_governor.py` stängs undantaget av i upstreams
+  hålltidstester.
+
+### Synken med upstream 1.9.40 (`e684a54`)
+
+Konflikter som lösts: GP1-tabellerna (forkens format behålls, F730 får
+43181 som i upstream), dolda elpatronvaktsreglage (förblir dolda,
+kelvintaket får upstreams standard 40 K), pumpschemat (upstreams utedelsruta
+och forkens COP-rad båda kvar), titlar och version.
+
+---
+
 ## Inte gjort ännu
 
 - Inget av detta är skickat som pull request till upstream.
+- Ärende till upstream om att *Styrningens tempo* inte går att nå utan
+  prisstyrning (utkast finns, inte skickat).
 - COP med flödesmätaren BF1 (EP14) och en jämförelse mellan de tre
   sätten att räkna COP.
 - `test_fork_version` behöver uppdateras till aktuell version.
