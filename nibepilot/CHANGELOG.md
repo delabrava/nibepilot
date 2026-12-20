@@ -3,6 +3,9 @@
 ## 1.9.40.1 (2026-12-20) — Fork delabrava: synk med upstream 1.9.40
 
 - Bygger på upstream 1.9.38–1.9.40 (nedan). Forkens F750-ändringar (BT61/BT62, GP1 43181, dolda gränssnittsdelar, COP, avfrostning, export/import) ligger kvar.
+- **Varmt hus sänker direkt (`controller.py`, `config_store.py`):** Upstreams nya tempo snittar innegivaren 60 min och håller nya mål i 75 min på frånluft. Vid kamin eller sol blir sänkningen då sen. Med `indoor.warm_fast_enabled` (standard på) räknas inne-termen på 15-minuterssnittet när det är högre än det långa snittet och ligger över målet utanför dödzonen, och en sänkning går förbi hålltiden, som upstreams undantag för kallt hus. Gränsen för ett steg styrs som förut av förstärkning och dödzon. Höjningar följer tempot.
+- **Styrningens tempo går att nå utan prisstyrning (`forms.js`, `i18n.js`):** Valet ligger nu under *Inomhus → Avancerad finjustering*, tillsammans med det nya valet *Snabbare sänkning när det är för varmt inne* (på/av). Hjälptexten säger att tempot gäller all kurvjustering.
+- Tester i `tests/test_fork_warm_fast.py`. I `test_fix_1939_governor.py` stängs undantaget av för upstreams hålltidstester.
 
 ## 1.9.40 (2026-12-19) — Ingen falsk "ändrad utanför NibePilot" efter uppdatering eller omstart
 

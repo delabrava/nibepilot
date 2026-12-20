@@ -370,6 +370,7 @@ class TestEngineAndMigration(unittest.TestCase):
         cfg = _cfg()
         cfg["price"]["enabled"] = False
         cfg["indoor"].update({"enabled": True, "target_s1": 21.0, "gain_s1": 3.0, "max_indoor_offset": 3.0, "deadband_c": 0.2})
+        cfg["indoor"]["warm_fast_enabled"] = False  # fork 1.9.40.1: test upstream's hold time without the warm-house bypass
         cfg["safety"].update({"heater_guard_enabled": True, "min_total_offset": -3.0, "max_total_offset": 3.0})
         cfg["pump_settings"]["base_offset_s1"] = 0.0
         return cfg
