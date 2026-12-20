@@ -667,6 +667,8 @@
               ["active", t("opt_aggr_active")],
             ], "desc_aggressiveness") +
             toggleField("indoor.warm_fast_enabled", "lbl_warm_fast", c.indoor.warm_fast_enabled !== false, false, "desc_warm_fast") +
+            // fork 1.9.40.3: the hunting guard may freeze the offset, or only notify.
+            toggleField("safety.hunting_freeze_enabled", "lbl_hunting_freeze", c.safety.hunting_freeze_enabled !== false, false, "desc_hunting_freeze") +
             `</div>`
         );
     }
