@@ -92,6 +92,44 @@ _PUMP_HEARTBEAT_KEYS = (
 )
 
 
+
+AIR_AIR_KEYS = ("aa_mode", "aa_setpoint", "aa_current_temp", "aa_fan_mode")
+
+
+def read_on_off(state_obj: Optional[Dict[str, Any]]) -> Optional[bool]:
+    """On/off state of a boolean-like entity; None when unmapped or unavailable."""
+    if not state_obj:
+        return None
+    st = str(state_obj.get("state") or "").strip().lower()
+    if st in ("on", "true"):
+        return True
+    if st in ("off", "false"):
+        return False
+    return None
+
+
+def read_air_air_climate(state_obj: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Read an air-air heat pump climate entity (fork 1.9.41.3, read only).
+
+    Returns aa_mode (hvac mode, e.g. "heat"/"off"), aa_setpoint (°C),
+    aa_current_temp (the unit's own thermometer, °C) and aa_fan_mode.
+    Every value is None when the entity is unmapped or unavailable, so
+    history rows from a house without an air-air pump stay empty.
+    """
+    out: Dict[str, Any] = {k: None for k in AIR_AIR_KEYS}
+    if not state_obj:
+        return out
+    mode = str(state_obj.get("state") or "").strip().lower()
+    if not mode or mode in ("unavailable", "unknown", "none"):
+        return out
+    attrs = state_obj.get("attributes") or {}
+    out["aa_mode"] = mode
+    out["aa_setpoint"] = validate_temperature(attrs.get("temperature"), 5.0, 35.0)
+    out["aa_current_temp"] = validate_temperature(attrs.get("current_temperature"), -10.0, 50.0)
+    fan = attrs.get("fan_mode")
+    out["aa_fan_mode"] = str(fan).strip().lower() if fan not in (None, "") else None
+    return out
+
 class TelemetryMixin:
     async def _fetch_single_entity(self, eid: str) -> Tuple[str, Optional[Dict[str, Any]], Optional[str]]:
         safe_eid = urllib.parse.quote(eid, safe="._-")
@@ -649,6 +687,9 @@ class TelemetryMixin:
             if away_eid and away_eid in by_id
             else False
         )
+
+        tel.update(read_air_air_climate(by_id.get(ent_map.get("air_air_climate", "") or "")))
+        tel["aa_quiet"] = read_on_off(by_id.get(ent_map.get("air_air_quiet_entity", "") or ""))
 
         if misconfigured_entities:
             tel["_misconfigured_entities"] = misconfigured_entities

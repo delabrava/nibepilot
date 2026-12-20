@@ -22,11 +22,12 @@ backend, UI och tester.
 | 10. Fler nyckelvärden i Översikten | 1.9.40.2 | `644e43c`, `4f2a04e` | `tests/test_kpi_compressor_airflow_heater.py` | 5 |
 | 11. Pendlingsvakt utan låsning | 1.9.40.3 | se del 11 | `tests/test_hunting_freeze_switch.py` | 7 |
 | 12. COP-kort i Översikten | 1.9.41.2 | se del 12 | `tests/test_cop_card.py` | 17 |
+| 13. Luft-luftvärmepump: visa och logga | 1.9.41.3 | se del 13 | `tests/test_air_air_view.py` | 19 |
 
 Köra testerna:
 
 ```sh
-python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py tests/test_kpi_compressor_airflow_heater.py tests/test_cop_card.py
+python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py tests/test_kpi_compressor_airflow_heater.py tests/test_cop_card.py tests/test_air_air_view.py
 ```
 
 `test_price_display_without_control.py::test_fork_version` kontrollerar
@@ -68,6 +69,7 @@ ser en ny version när forken ändras:
 | 1.9.40.3 | 2026-12-20 | Brytare: pendlingsvakten låser eller bara meddelar (del 11) |
 | 1.9.41.1 | 2026-12-20 | Synk med upstream 1.9.41 (`138e0db`): elprisets timplan jämför varje timme med priserna ±24 h runt den i stället för med kalenderdygnet, och beslutsloggen visar timpris och median. Påverkar bara prisstyrningen. Inga ändringar i forkens funktioner |
 | 1.9.41.2 | 2026-12-20 | COP-kort i Översikten: luftsidan mot energiräknarna per timme, dygn och månad (del 12) |
+| 1.9.41.3 | 2026-12-20 | Egen sida för luft-luftvärmepumpen: läge, börvärde och fläkt visas och loggas bredvid innegivaren, ingen styrning (del 13) |
 
 ---
 
@@ -603,6 +605,63 @@ API:t, totalerna i kortet och att texterna finns på svenska och engelska.
 
 ---
 
+## 13. Luft-luftvärmepump: visa och logga
+
+Version 1.9.41.3. Första steget mot samstyrning med en luft-luftvärmepump.
+NibePilot läser bara, den skriver aldrig till luft-luftvärmepumpen.
+
+### Bakgrund
+
+En luft-luftvärmepump stöttar huset, men dess egen termostat sitter i
+innedelen och reglerar dåligt. Därför styrs den idag av egna automationer
+i Home Assistant som höjer eller sänker dess börvärde efter innetemperaturen.
+F750 och luft-luftvärmepumpen jobbar då mot samma hus utan att veta om
+varandra. Innan NibePilot får styra den behöver vi se hur de samspelar:
+hur ofta börvärdet ändras, hur innetemperaturen rör sig och vad
+NibePilots kurvjustering gör samtidigt.
+
+### Vad som ändrats
+
+**Backend** (`config_store.py`, `entity_specs.py`, `ha_telemetry.py`,
+`ha_demo.py`, `history_store.py`, `main.py`)
+- Ny valfri entitet *Luft-luftvärmepump* (`air_air_climate`), bara
+  `climate.*`, bara läsning.
+- Vid varje avläsning läses läge, börvärde, fläktläge och enhetens egen
+  temperaturgivare. De sparas i historiken bredvid innegivaren.
+- Varje ändring av läge, börvärde eller fläktläge skrivs i
+  beslutsloggen med innetemperaturen just då, till exempel
+  "Luft-luft: börvärde 18 → 20 °C (inne 20.6 °C)". Första avläsningen
+  efter en omstart loggas inte, och en tillfälligt otillgänglig enhet ger
+  ingen rad.
+- Ny valfri entitet *Luft-luft: tysta timmar* (`air_air_quiet_entity`,
+  till exempel en `input_boolean` som en egen automation slår på nattetid),
+  bara läsning.
+- `/api/air_air/log` ger de senaste 50 ändringarna.
+- I demoläget följer ett påhittat börvärde innetemperaturen när
+  entiteten är vald.
+
+**UI** (`index.html`, `air_air_view.js`, `app.js`, `forms.js`,
+`entity_picker.js`, `diagnostics_view.js`, `charts.js`, `i18n.js`)
+- Ny sida *Luft-luftvärmepump* i sidomenyn under *Styrning & Reglering*,
+  direkt efter *Inomhusreglering*.
+- Brickor: inne (BT50) och mål, läge, börvärde, fläkt, enhetens egen
+  givare och antal börvärdesändringar senaste 24 timmarna. Brickan
+  *Tysta timmar* (På/Av) visas när den entiteten är vald.
+- Graf *Samspel med F750* i tre delar: innetemperatur mot mål,
+  luft-luftvärmepumpens börvärde och NibePilots kurvjustering, på samma
+  tidsaxel. Peka i grafen för alla värden vid en tidpunkt.
+- Lista över loggade ändringar. Ändringarna syns också under filtret
+  *Styrning* i *Diagnostik & Logg*.
+- Entiteten väljs under *System & Entiteter → Husets givare*. Utan vald
+  entitet visar sidan var den väljs.
+
+`tests/test_air_air_view.py` kontrollerar avläsningen av climate-entiteten,
+att bara `climate.*` godtas, lagringen i historiken, loggningen av
+ändringar, API:t, att sidan ligger i styrningsgruppen, texterna på
+svenska och engelska och räkningen av ändringar.
+
+---
+
 ## Inte gjort ännu
 
 - Inget av detta är skickat som pull request till upstream.
@@ -610,3 +669,7 @@ API:t, totalerna i kortet och att texterna finns på svenska och engelska.
   prisstyrning (utkast finns, inte skickat).
 - COP med flödesmätaren BF1 (EP14) och en jämförelse mellan de tre
   sätten att räkna COP.
+- Samstyrning med luft-luftvärmepumpen (steg 2 och 3): först ett
+  rådgivande läge som visar vilket börvärde NibePilot skulle sätta, sedan
+  styrning av börvärdet så att den går ner i vila i stället för att
+  stängas av.

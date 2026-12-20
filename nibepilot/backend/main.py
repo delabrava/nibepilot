@@ -2283,6 +2283,10 @@ async def route_request(
             "stats_24h": app._stats_24h(),
         })
 
+    if path == "/api/air_air/log" and method == "GET":
+        # Fork 1.9.41.3: logged changes of the air-air heat pump (read only).
+        return _json_response({"logs": app.history_store.get_logs(limit=50, category="air_air")})
+
     if path == "/api/cop/history" and method == "GET":
         # Fork 1.9.41.2: both COP measures per bar for the Overview COP card.
         period = (query.get("period") or ["24h"])[0]

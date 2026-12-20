@@ -101,6 +101,23 @@ class DemoMixin:
             "co2_ppm": round(690 + 180 * abs(wave), 0),
             "humidity_rh": round(46 + 10 * abs(slow_wave), 0),
             "away_mode": False,
+            **self._demo_air_air(config, round(21.1 + 0.35 * slow_wave, 1), t),
+        }
+
+    def _demo_air_air(self, config: Dict[str, Any], indoor: float, t: float) -> Dict[str, Any]:
+        """Demo values for a mapped air-air heat pump (fork 1.9.41.3)."""
+        ents = config.get("entities") or {}
+        if not str(ents.get("air_air_climate") or "").strip():
+            return {"aa_mode": None, "aa_setpoint": None, "aa_current_temp": None, "aa_fan_mode": None, "aa_quiet": None}
+        hour = time.localtime(t).tm_hour
+        running = indoor < 21.0
+        quiet = (hour >= 22 or hour < 6) if str(ents.get("air_air_quiet_entity") or "").strip() else None
+        return {
+            "aa_quiet": quiet,
+            "aa_mode": "heat",
+            "aa_setpoint": 20.0 if running else 18.0,
+            "aa_current_temp": round(indoor + 0.6, 1),
+            "aa_fan_mode": "quiet" if (hour >= 22 or hour < 6) else "low",
         }
 
     def _demo_entity_catalog(self) -> List[Dict[str, Any]]:

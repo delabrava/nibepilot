@@ -703,6 +703,23 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         expected_device_classes=("humidity",),
         value_range=(0.0, 100.0),
     ),
+    # fork 1.9.41.3: air-air heat pump that supports the house (e.g.
+    # Samsung via Sensibo). Read only: NibePilot shows and logs its mode,
+    # setpoint and fan mode, it never writes to it.
+    "air_air_climate": _spec(
+        access="read",
+        domains=("climate",),
+        semantic_kind="air_air_climate",
+        profile_scoped=False,
+    ),
+    # fork 1.9.41.3: "quiet hours" flag for the air-air pump (e.g. an
+    # input_boolean that the user's own automation toggles). Read only.
+    "air_air_quiet_entity": _spec(
+        access="read",
+        domains=("input_boolean", "switch", "binary_sensor", "schedule"),
+        semantic_kind="air_air_quiet",
+        profile_scoped=False,
+    ),
     "away_mode_entity": _spec(
         access="read_write",
         domains=("input_boolean", "switch", "binary_sensor", "person", "select"),
@@ -887,6 +904,8 @@ OPTIONAL_ENTITY_KEYS: FrozenSet[str] = frozenset({
     "weather_entity",         # valfri
     "extra_room_1", "extra_room_2",
     "away_mode_entity",
+    "air_air_climate",        # fork 1.9.41.3, luft-luftvärmepump, läses
+    "air_air_quiet_entity",   # fork 1.9.41.3, tysta timmar, läses
     "co2_sensor", "humidity_sensor",
     "indoor_temp_s2", "indoor_temp_s3", "indoor_temp_s4",
     "hotwater_temp_lux",

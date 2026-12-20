@@ -167,6 +167,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "co2_sensor": "",
         "humidity_sensor": "",
         "away_mode_entity": "",
+        # fork 1.9.41.3: air-air heat pump (climate.*, e.g. Sensibo), read only.
+        "air_air_climate": "",
+        "air_air_quiet_entity": "",
         "allow_heating_switch": "",
         "rmu40_sensor_s1": "",
         "rmu40_sensor_s2": "",

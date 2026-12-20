@@ -82,6 +82,8 @@ class HistoryStore:
         self._last_rollup_ts: float = 0.0
         # E2 (v1.9.13): previous heater state for start/stop event detection.
         self._last_heater_on: bool | None = None
+        # Fork 1.9.41.3: previous air-air (mode, setpoint, fan) for change logging.
+        self._last_air_air: Optional[Tuple[Any, Any, Any]] = None
         # P3-5 (v1.9.13): True when this process seeded demo data into an
         # empty DB, so demo history can be marked as demo (not real data).
         self.demo_seeded: bool = False
@@ -216,6 +218,15 @@ class HistoryStore:
             for col_name in ("pump_kwh", "pump_cost_sek", "heater_kwh", "heater_cost_sek", "house_kwh", "house_cost_sek"):
                 if col_name not in d_cols:
                     conn.execute(f"ALTER TABLE daily_summary ADD COLUMN {col_name} REAL")
+            # fork 1.9.41.3: air-air heat pump (read only) next to BT50.
+            for col_name, col_type in (
+                ("aa_setpoint", "REAL"),
+                ("aa_current_temp", "REAL"),
+                ("aa_mode", "TEXT"),
+                ("aa_fan_mode", "TEXT"),
+            ):
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE telemetry ADD COLUMN {col_name} {col_type}")
             if "has_gaps" not in d_cols:
                 conn.execute("ALTER TABLE daily_summary ADD COLUMN has_gaps INTEGER DEFAULT 0")
             has_telemetry = conn.execute("SELECT COUNT(*) AS c FROM telemetry").fetchone()["c"] > 0
@@ -670,6 +681,11 @@ class HistoryStore:
                 )
             self._last_heater_on = heater_on
 
+        try:
+            self._log_air_air_change(telemetry, evaluation)
+        except Exception:  # pragma: no cover - logging must never break sampling
+            pass
+
         cpr_hz = float(telemetry.get("compressor_freq") or 0.0)
         running = bool(telemetry.get("compressor_running")) or cpr_hz > 5.0
         cpr_start = 1 if (self._last_cpr_running is False and running) else 0
@@ -685,8 +701,9 @@ class HistoryStore:
                 INSERT OR REPLACE INTO telemetry (
                     ts, outdoor_temp, indoor_temp_s1, supply_temp_s1, calc_supply_s1, return_temp,
                     brine_in, brine_out, brine_in_2, brine_out_2, hotwater_top, degree_minutes, compressor_freq,
-                    heater_power, pump_power_kw, house_power_kw, priority_mode, offset_s1, price, cpr_start
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    heater_power, pump_power_kw, house_power_kw, priority_mode, offset_s1, price, cpr_start,
+                    aa_setpoint, aa_current_temp, aa_mode, aa_fan_mode
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now,
@@ -709,6 +726,10 @@ class HistoryStore:
                     recorded_offset_s1 if recorded_offset_s1 is not None else evaluation.get("combined", {}).get("offset_s1"),
                     evaluation.get("price", {}).get("current_price"),
                     cpr_start,
+                    telemetry.get("aa_setpoint"),
+                    telemetry.get("aa_current_temp"),
+                    telemetry.get("aa_mode"),
+                    telemetry.get("aa_fan_mode"),
                 ),
             )
             if not need_rollup:
@@ -722,6 +743,42 @@ class HistoryStore:
 
         with self._conn_ctx() as conn:
             conn.execute("DELETE FROM telemetry WHERE ts < ?", (prune_cutoff,))
+
+    def _log_air_air_change(self, tel: Dict[str, Any], evaluation: Dict[str, Any]) -> None:
+        """Log changes of the air-air heat pump's mode, setpoint or fan mode
+        (fork 1.9.41.3). Only changes are logged, and nothing on the first
+        sample after start, so a restart never spams the log. Unavailable
+        readings (all None) are skipped and do not reset the last state."""
+        cur = (tel.get("aa_mode"), tel.get("aa_setpoint"), tel.get("aa_fan_mode"))
+        if cur[0] is None:
+            return
+        prev = self._last_air_air
+        self._last_air_air = cur
+        if prev is None or prev == cur:
+            return
+        parts_sv: List[str] = []
+        parts_en: List[str] = []
+        if prev[0] != cur[0]:
+            parts_sv.append(f"läge {prev[0]} → {cur[0]}")
+            parts_en.append(f"mode {prev[0]} → {cur[0]}")
+        if prev[1] != cur[1] and cur[1] is not None:
+            old_sp = "—" if prev[1] is None else f"{float(prev[1]):g}"
+            parts_sv.append(f"börvärde {old_sp} → {float(cur[1]):g} °C")
+            parts_en.append(f"setpoint {old_sp} → {float(cur[1]):g} °C")
+        if prev[2] != cur[2] and cur[2] is not None:
+            parts_sv.append(f"fläkt {prev[2] or '—'} → {cur[2]}")
+            parts_en.append(f"fan {prev[2] or '—'} → {cur[2]}")
+        if not parts_sv:
+            return
+        indoor = tel.get("indoor_temp_s1")
+        suffix_sv = f" (inne {float(indoor):.1f} °C)" if indoor is not None else ""
+        suffix_en = f" (indoor {float(indoor):.1f} °C)" if indoor is not None else ""
+        self.log_decision(
+            str((evaluation or {}).get("mode") or "simulation"),
+            "air_air",
+            "Luft-luft: " + ", ".join(parts_sv) + suffix_sv + ".",
+            "Air-air: " + ", ".join(parts_en) + suffix_en + ".",
+        )
 
     def log_decision(self, mode: str, category: str, msg_sv: str, msg_en: str) -> None:
         now = time.time()
@@ -1260,11 +1317,18 @@ class HistoryStore:
         with self._conn_ctx() as conn:
             conn.execute("DELETE FROM decision_log")
 
-    def get_logs(self, limit: int = 60) -> List[Dict[str, Any]]:
+    def get_logs(self, limit: int = 60, category: Optional[str] = None) -> List[Dict[str, Any]]:
+        lim = max(1, min(limit, 200))
         with self._conn_ctx() as conn:
-            rows = conn.execute(
-                "SELECT * FROM decision_log ORDER BY id DESC LIMIT ?", (max(1, min(limit, 200)),)
-            ).fetchall()
+            if category:
+                # Fork 1.9.41.3: one category only (the air-air page).
+                rows = conn.execute(
+                    "SELECT * FROM decision_log WHERE category = ? ORDER BY id DESC LIMIT ?", (category, lim)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM decision_log ORDER BY id DESC LIMIT ?", (lim,)
+                ).fetchall()
             return [dict(r) for r in rows]
 
     def first_measured_day(self, column: str) -> Optional[str]:
