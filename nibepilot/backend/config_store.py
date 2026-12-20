@@ -342,6 +342,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # v1.9.39: no new offset target while the wanted value is within
         # this share of a step from the current target (0.5-0.9).
         "deadband_factor": 0.55,
+        # fork 1.9.40.3: False = the hunting guard only logs and notifies
+        # (at most once per window) instead of freezing the offset.
+        "hunting_freeze_enabled": True,
         # v1.9.17: house watchdog (never lower the curve on a cold house).
         "watchdog_enabled": True,
         "watchdog_cold_margin_c": 1.5,

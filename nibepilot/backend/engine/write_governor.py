@@ -110,6 +110,7 @@ def resolve_rules(config: Dict[str, Any]) -> Dict[str, Any]:
             "aggressiveness": level,
             "aggressiveness_setting": chosen if chosen in AGGRESSIVENESS else "auto",
             "deadband_factor": max(0.5, min(0.9, float(saf.get("deadband_factor", 0.55) or 0.55))),
+            "hunting_freeze": saf.get("hunting_freeze_enabled", True) is not False,
             "hunting_window_h": HUNTING_WINDOW_H,
             "spike_sek": float((config.get("price", {}) or {}).get("spike_sek", SPIKE_DEFAULT_SEK) or SPIKE_DEFAULT_SEK),
         }
@@ -561,6 +562,38 @@ class OffsetGovernor:
         window_s = float(rules.get("hunting_window_h", HUNTING_WINDOW_H)) * 3600.0
         in_window = [h for h in st["history"] if now_ts - float(h["ts"]) < window_s]
         unexplained = sum(1 for h in in_window if h["reversal"] and not h["explained"])
+        if (
+            not urgent
+            and unexplained > int(rules.get("hunting_max_reversals", 4))
+            and not rules.get("hunting_freeze", True)
+        ):
+            # fork 1.9.40.3: freeze switched off. Keep steering, but log and
+            # notify once per window so the hunting is still visible.
+            notice = None
+            if now_ts >= float(st.get("notify_until") or 0.0):
+                notice = {
+                    "system": sys_idx,
+                    "value": cand,
+                    "reversals": unexplained,
+                    "window_h": window_s / 3600.0,
+                    "until_ts": now_ts + window_s,
+                    "frozen": False,
+                }
+                st["notify_until"] = now_ts + window_s
+                self.events.append(notice)
+                self._count("skipped", "hunting_notice")
+            st.update(target=cand, since=now_ts)
+            self._save()
+            out.update(value=cand, status="urgent" if urgent else "changed", trip=notice)
+            out["reason_sv"] = (
+                f"Pendlingsvakt (bara notis): {unexplained} riktningsbyten utan ändrat skäl på "
+                f"{window_s / 3600:.0f} h, S{sys_idx} låses inte"
+            )
+            out["reason_en"] = (
+                f"Hunting guard (notice only): {unexplained} reversals without a changed reason in "
+                f"{window_s / 3600:.0f} h, S{sys_idx} is not frozen"
+            )
+            return out
         if not urgent and unexplained > int(rules.get("hunting_max_reversals", 4)):
             stable = float(base)
             st.update(target=stable, since=now_ts, frozen_until=now_ts + window_s, frozen_value=stable)

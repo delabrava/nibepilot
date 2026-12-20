@@ -1,7 +1,7 @@
 name: "NibePilot • F750"
 description: "Smart styrning och visuell översikt för Nibe F750 via NibeGW – en fork av NibePilot, direkt i Home Assistant utan MQTT eller Node-RED."
 url: "https://github.com/delabrava/nibepilot"
-version: "1.9.40.2"
+version: "1.9.40.3"
 slug: "nibepilot"
 init: false
 arch:
