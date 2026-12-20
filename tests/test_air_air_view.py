@@ -171,6 +171,28 @@ class TestHistory(unittest.TestCase):
         self.assertEqual({r["category"] for r in self.hs.get_logs(category="air_air")}, {"air_air"})
         self.assertGreaterEqual(len(self.hs.get_logs()), 2)
 
+    def test_clear_only_air_air(self):
+        self.hs.log_decision("active", "indoor", "inne", "indoor")
+        self._sample(temperature=18)
+        self._sample(temperature=20)
+        self.assertEqual(self.hs.clear_logs(category="air_air"), 1)
+        self.assertEqual(self.hs.get_logs(category="air_air"), [])
+        self.assertEqual([r["category"] for r in self.hs.get_logs()], ["indoor"])
+
+    def test_clear_api(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as tmp:
+                app = NibePilotApp(data_dir=tmp)
+                app.history_store.log_decision("active", "air_air", "Luft-luft: manuell.", "Air-air: manual.")
+                app.history_store.log_decision("active", "indoor", "Inne.", "Indoor.")
+                raw = await route_request(app, "POST", "/api/air_air/log/clear", {}, b"{}")
+                head, body = raw.split(b"\r\n\r\n", 1)
+                self.assertIn("200", head.decode().split("\r\n")[0])
+                self.assertEqual(json.loads(body)["removed"], 1)
+                self.assertEqual(app.history_store.get_logs(category="air_air"), [])
+                self.assertEqual(len(app.history_store.get_logs(category="indoor")), 1)
+        asyncio.run(run())
+
     def test_api_endpoint(self):
         async def run():
             with tempfile.TemporaryDirectory() as tmp:
@@ -194,11 +216,13 @@ class TestFrontendStatic(unittest.TestCase):
         self.assertIn('id="pane-airair"', html)
         self.assertIn('id="airAirChartCanvas"', html)
         self.assertIn('src="./js/air_air_view.js"', html)
+        self.assertIn('id="btnAirAirClearLog"', html)
 
     def test_i18n_both_languages(self):
         i18n = (FRONTEND / "i18n.js").read_text(encoding="utf-8")
         for key in ("tab_airair", "intro_airair_title", "intro_airair_sub", "card_airair_chart",
                     "sub_airair_chart", "card_airair_log", "sub_airair_log", "ent_air_air", "ent_air_air_quiet",
+                    "btn_airair_clear_log", "airair_clear_confirm",
                     "leg_air_air_setpoint"):
             self.assertEqual(i18n.count(f"    {key}:"), 2, key)
 
@@ -210,8 +234,11 @@ class TestFrontendStatic(unittest.TestCase):
 
     def test_never_writes(self):
         view = (FRONTEND / "js" / "air_air_view.js").read_text(encoding="utf-8")
-        self.assertNotIn('"POST"', view)
+        # The only POST is clearing NibePilot's own change log (1.9.41.5).
+        self.assertEqual(view.count('"POST"'), 1)
+        self.assertIn('NP.api("air_air/log/clear", "POST"', view)
         self.assertNotIn("set_temperature", view)
+        self.assertNotIn("climate/", view)
 
 
 _HARNESS = r"""
