@@ -1303,6 +1303,8 @@ class HistoryStore:
             "return_temp", "brine_in", "brine_out", "brine_in_2", "brine_out_2",
             "hotwater_top", "degree_minutes", "compressor_freq", "heater_power", "pump_power_kw",
             "priority_mode", "offset_s1", "price", "cpr_start",
+            # fork 1.9.41.4: air-air heat pump (read only)
+            "aa_setpoint", "aa_current_temp", "aa_mode", "aa_fan_mode",
         ]
         buf = io.StringIO()
         writer = csv.writer(buf)
