@@ -1,5 +1,14 @@
 # Changelog – NibePilot
 
+## 1.9.41.1 (2026-12-20) — Fork delabrava: synk med upstream 1.9.41
+
+- Bygger på upstream 1.9.41 (nedan). Forkens F750-ändringar ligger kvar oförändrade. Ändringen rör bara elprisets timplan, som inte används när prisstyrningen är av.
+
+## 1.9.41 (2026-12-20) — Elprisets timplan jämför runt timmen, inte per kalenderdygn
+
+- **Timplanen jämför mot ±24 h (`engine/write_governor.py`):** Sedan 1.9.39 jämfördes varje timme bara med sitt eget kalenderdygn. Natten mot söndag 20 dec blev det fel riktning: lördag 16–22 (1,62–1,74 kr/kWh) räknades som "mycket dyrt" mot lördagens billiga natt och sänkte kurvan 2 K, medan söndag 00–06 (1,73–1,79 kr/kWh) räknades som "mycket billigt" mot söndagens dyra eftermiddag och höjde kurvan 2 K. Värmen sparades alltså i de billigare timmarna och lades i de dyrare. Nu jämförs varje timme med alla kända priser 24 h före och 24 h efter den (minst 12 timmar, annars ingen ändring). I replay av F1245-veckan höjer planen nu vid 1,65 kr i snitt (förut 1,72) och sänker vid 2,63 (förut 2,51), med färre vändningar (2,4 mot 2,7 per dygn). Kvartiler, tröskel, minsta blocklängd och prisspikar är oförändrade. Test med de verkliga priserna 19–20 dec i `tests/test_fix_1941_price_window.py`.
+- **Beslutsloggen visar det som jämfördes (`explain.py`, `ctl_price.py`):** "elpris +2,0 (billigt: 1,75 kr/kWh, snitt 1,65)" visade snittet över alla kända priser (48 h), medan beslutet byggde på dygnets median. Nu står det timpriset och medianen som planen faktiskt använde, t.ex. "elpris −2,0 (mycket dyrt: timpris 2,38 kr/kWh, median ±24 h 1,93)". `/api/state` har `price.plan_hour_price` och `price.plan_median`.
+
 ## 1.9.40.1 (2026-12-20) — Fork delabrava: synk med upstream 1.9.40
 
 - Bygger på upstream 1.9.38–1.9.40 (nedan). Forkens F750-ändringar (BT61/BT62, GP1 43181, dolda gränssnittsdelar, COP, avfrostning, export/import) ligger kvar.
