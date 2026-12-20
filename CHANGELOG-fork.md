@@ -19,11 +19,12 @@ backend, UI och tester.
 | 7. Enklare gränssnitt | 1.9.37.2–1.9.37.12 | se avsnittet | – | – |
 | 8. Namnbyte och projektinformation | 1.9.37.10–1.9.37.11 | `5438874`, `1e3c57c`, `d81bcfa`, `74e9f99`, `b395903` | – | – |
 | 9. Snabbare sänkning vid kamin och sol, tempot utan elpris | 1.9.40.1 | `3a2513f`, `607eff3`, `bb0c3f5` | `tests/test_fork_warm_fast.py` | 5 |
+| 10. Fler nyckelvärden i Översikten | 1.9.40.2 | `644e43c`, `4f2a04e` | `tests/test_kpi_compressor_airflow_heater.py` | 5 |
 
 Köra testerna:
 
 ```sh
-python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py
+python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py tests/test_kpi_compressor_airflow_heater.py
 ```
 
 `test_price_display_without_control.py::test_fork_version` kontrollerar
@@ -61,6 +62,7 @@ ser en ny version när forken ändras:
 | 1.9.37.11 | 2026-12-19 | README, DOCS, betatext och skärmdumpar för forken (del 8) |
 | 1.9.37.12 | 2026-12-19 | Enklare gränssnitt: Totala gränser under Avancerat, inomhusgrafen först (del 7) |
 | 1.9.40.1 | 2026-12-20 | Synk med upstream 1.9.38–1.9.40 (`e684a54`): skrivvakt med hålltid och pendlingsvakt, timplan för elpris, tempo per pumptyp, ingen falsk "ändrad utanför NibePilot" efter omstart, GP1 43181 även i upstream. Dygnstaket 16 K höjs automatiskt till 40 K. Plus snabbare sänkning vid kamin och sol och tempot under Inomhus (del 9) |
+| 1.9.40.2 | 2026-12-20 | Kompressorfrekvens, luftflöde och elpatron i Nyckelvärden (del 10) |
 
 ---
 
@@ -435,6 +437,31 @@ Konflikter som lösts: GP1-tabellerna (forkens format behålls, F730 får
 43181 som i upstream), dolda elpatronvaktsreglage (förblir dolda,
 kelvintaket får upstreams standard 40 K), pumpschemat (upstreams utedelsruta
 och forkens COP-rad båda kvar), titlar och version.
+
+---
+
+## 10. Fler nyckelvärden i Översikten
+
+Version 1.9.40.2 (`644e43c` UI, `4f2a04e` tester). Bara gränssnittet är
+ändrat: alla givare fanns redan i backend.
+
+Kortet *Nyckelvärden & 24h drift* har tre nya brickor direkt efter
+*Pumphastighet*:
+
+| Bricka | Värde | Rad under |
+|---|---|---|
+| Kompressorfrekvens | 43136, Hz | Kompressorns eleffekt in (43141, kW), eller *Står still* |
+| Luftflöde | 40050 (BS1), m³/h | Frånluft BT20 → avluft BT21 |
+| Tillsats elpatron | 43084, kW | Elpatronens energi senaste 24 h, eller *Av* / *I drift* |
+
+En bricka visas bara när givaren är kopplad och har ett värde, så på
+andra pumpar syns ingen tom bricka.
+
+`tests/test_kpi_compressor_airflow_heater.py` kör den riktiga
+`renderKpis()` under Node med en enkel DOM och kontrollerar värden,
+ordning, texterna för stillastående och avslaget läge, att brickorna döljs
+utan givare och att texterna finns på svenska och engelska. Testerna med
+Node hoppas över om Node saknas.
 
 ---
 
