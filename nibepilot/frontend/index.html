@@ -469,6 +469,7 @@
             <span class="legend-item"><span class="legend-line" data-ck="outdoor"></span><span data-i18n="leg_outdoor_fc">Uteprognos °C</span></span>
             <span class="legend-item"><span class="legend-swatch" data-ck="wind"></span><span data-i18n="leg_wind_ms">Vind m/s</span></span>
             <span class="legend-item" id="weatherLegendOffset"><span class="legend-line" data-ck="offset"></span><span data-i18n="leg_weather_offset">Väderjustering K</span></span>
+            <span class="legend-item" id="weatherLegendSim" style="display: none;"><span class="legend-line-dashed" data-ck="sim"></span><span data-i18n="leg_sim_weather">Simulerad väderjustering</span></span>
           </div>
           <div class="chart-container">
             <canvas id="weatherChartCanvas"></canvas>
@@ -501,6 +502,7 @@
           <span class="legend-item"><span class="legend-swatch" data-ck="normal"></span><span data-i18n="leg_price_norm">Normalpris</span></span>
           <span class="legend-item"><span class="legend-swatch" data-ck="expensive"></span><span data-i18n="leg_price_high">Pristopp (sparar)</span></span>
           <span class="legend-item"><span class="legend-line" data-ck="offset"></span><span data-i18n="leg_heat_offset">Planerad kurvjustering</span></span>
+          <span class="legend-item" id="scheduleLegendSim" style="display: none;"><span class="legend-line-dashed" data-ck="sim"></span><span data-i18n="leg_sim_plan">Simulerad plan (Väder/Elpris i simulering)</span></span>
         </div>
         <div class="chart-container">
           <canvas id="scheduleCanvas"></canvas>

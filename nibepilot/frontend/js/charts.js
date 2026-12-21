@@ -75,6 +75,7 @@
           past: "rgba(0, 0, 0, 0.035)",
           stopZone: "rgba(0, 0, 0, 0.07)",
           now: "#257de0",
+          sim: "#e08600",
         }
       : {
           supply: "#f47230",
@@ -100,6 +101,7 @@
           past: "rgba(0, 0, 0, 0.14)",
           stopZone: "rgba(255, 255, 255, 0.07)",
           now: "rgba(255, 255, 255, 0.88)",
+          sim: "#ff9f0a",
         };
   };
 
@@ -1049,6 +1051,11 @@
     host.style.height = weatherOn ? "330px" : "260px";
     const offWrap = document.getElementById("weatherLegendOffset");
     if (offWrap) offWrap.style.display = weatherOn ? "" : "none";
+    // fork 1.9.41.7: in simulation a dashed line shows the weather part that
+    // would have been added; the solid line stays what is really written.
+    const weatherSim = Boolean(weatherOn && state.config.weather.simulate && sched.some((s) => s.sim_weather_offset !== undefined));
+    const simWrap = document.getElementById("weatherLegendSim");
+    if (simWrap) simWrap.style.display = weatherSim ? "" : "none";
     if (!sched.length) {
       clearChartPointer(canvas, "weatherChartTooltip");
       const { ctx, w, h } = prepareCanvas(canvas);
@@ -1095,7 +1102,12 @@
         signed: true,
         includeZero: true,
         minSpan: 2,
-        series: [{ label: isEn ? "Adj." : "Just.", color: col.offset, width: 2, type: "step", slot, points: sched.map((s) => [Number(s.ts), num(s.weather_offset)]), valueFmt: (v) => signedK(v) }],
+        series: [
+          { label: isEn ? "Adj." : "Just.", color: col.offset, width: 2, type: "step", slot, points: sched.map((s) => [Number(s.ts), num(s.weather_offset)]), valueFmt: (v) => signedK(v) },
+          ...(weatherSim
+            ? [{ label: isEn ? "Sim." : "Sim.", color: col.sim, width: 2, dash: [6, 4], type: "step", slot, points: sched.map((s) => [Number(s.ts), num(s.sim_weather_offset)]), valueFmt: (v) => signedK(v) }]
+            : []),
+        ],
       });
     }
     NP.drawPanels(canvas, {
@@ -1115,6 +1127,7 @@
           NP.tipRow(col.wind, isEn ? "Wind" : "Vind", wind === null ? "—" : `${wind.toFixed(1)} m/s`) +
           NP.tipRow(col.target, isEn ? "Sun" : "Sol", sun === null ? "—" : `${sun.toFixed(0)} W/m²`);
         if (weatherOn) html += NP.tipRow(col.offset, isEn ? "Weather adjustment" : "Väderjustering", signedK(num(s.weather_offset)));
+        if (weatherSim) html += NP.tipRow(col.sim, isEn ? "Simulated weather" : "Simulerat väder", signedK(num(s.sim_weather_offset)));
         return html;
       },
     });
@@ -1130,6 +1143,14 @@
     const num = finiteOrNull;
     NP.paintLegendKeys(canvas.closest(".card"));
     canvas.parentElement.style.height = "320px";
+    // fork 1.9.41.7: dashed line = the plan if the simulated modules controlled.
+    const cfg = state.config || {};
+    const anySim = Boolean(
+      ((cfg.weather && cfg.weather.enabled && cfg.weather.simulate) || (cfg.price && cfg.price.enabled && cfg.price.simulate)) &&
+        sched.some((s) => s.sim_planned_offset_s1 !== undefined)
+    );
+    const schedSimWrap = document.getElementById("scheduleLegendSim");
+    if (schedSimWrap) schedSimWrap.style.display = anySim ? "" : "none";
     if (!sched.length) {
       clearChartPointer(canvas, "scheduleTooltip");
       const { ctx, w, h } = prepareCanvas(canvas);
@@ -1162,7 +1183,12 @@
           signed: true,
           includeZero: true,
           minSpan: 2,
-          series: [{ label: isEn ? "Plan" : "Plan", color: col.offset, width: 2.2, type: "step", slot, points: sched.map((s) => [Number(s.ts), num(s.planned_offset_s1)]), valueFmt: (v) => signedK(v) }],
+          series: [
+            { label: isEn ? "Plan" : "Plan", color: col.offset, width: 2.2, type: "step", slot, points: sched.map((s) => [Number(s.ts), num(s.planned_offset_s1)]), valueFmt: (v) => signedK(v) },
+            ...(anySim
+              ? [{ label: isEn ? "Sim." : "Sim.", color: col.sim, width: 2, dash: [6, 4], type: "step", slot, points: sched.map((s) => [Number(s.ts), num(s.sim_planned_offset_s1)]), valueFmt: (v) => signedK(v) }]
+              : []),
+          ],
         },
       ],
       tooltipEl: document.getElementById("scheduleTooltip"),
@@ -1176,6 +1202,7 @@
           `<strong>${NP.escapeHtml(fmtTime(item.ts))}</strong>` +
           NP.tipRow(barColor(sched.indexOf(item)), isEn ? `Price (${lvl})` : `Elpris (${lvl})`, pv === null ? t("sched_price_unknown") : `${pv.toFixed(2)} kr/kWh`) +
           NP.tipRow(col.offset, isEn ? "Planned offset" : "Planerad justering", signedK(num(item.planned_offset_s1))) +
+          (anySim ? NP.tipRow(col.sim, isEn ? "Simulated plan" : "Simulerad plan", signedK(num(item.sim_planned_offset_s1))) : "") +
           NP.tipRow(col.target, isEn ? "Hot water" : "Varmvatten", hwText) +
           NP.tipRow(col.outdoor, isEn ? "Outdoor" : "Ute", degC(num(item.outdoor_forecast)))
         );
