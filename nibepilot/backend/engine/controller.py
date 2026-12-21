@@ -144,7 +144,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         rmu40_res = self._eval_rmu40(config, telemetry)
         diagnostics = self._eval_diagnostics(config, telemetry)
         schedule = self._build_schedule(
-            config, telemetry, weather_forecast, prepared_slots, indoor_res, vv_ai_res, now
+            config, telemetry, weather_forecast, prepared_slots, indoor_res, vv_ai_res, now,
+            sim_config=full_config if sims else None,
         )
 
         reasons_sv: List[str] = []

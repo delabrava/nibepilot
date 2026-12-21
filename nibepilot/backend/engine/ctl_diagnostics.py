@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from backend.engine.vv_ai import week_hour_index
 from backend.entity_specs import resolve_mapping_profile
@@ -199,7 +199,16 @@ class DiagnosticsScheduleMixin:
         indoor_res: Dict[str, Any],
         vv_ai_res: Dict[str, Any],
         now_ts: float,
+        sim_config: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
+        """36 h plan. config is the config the pump is controlled with.
+
+        fork 1.9.41.7: with sim_config (the user's config, where Väder or
+        Elpris runs in simulation) each slot also gets sim_weather_offset,
+        sim_price_offset and sim_planned_offset_s1: what the curve would
+        have been with the simulated modules controlling. The real keys
+        are unchanged.
+        """
         saf = config.get("safety", {})
         ps = config.get("pump_settings", {})
         hw_cfg = config.get("hotwater", {})
@@ -261,12 +270,7 @@ class DiagnosticsScheduleMixin:
             heat_lvl = str(slot.get("heat_level", "NORMAL"))
             hw_lvl = str(slot.get("hw_level", "NORMAL"))
 
-            if not p_cfg.get("enabled", True):
-                p_off = 0.0
-            elif slot.get("plan_offset") is not None:
-                p_off = float(slot["plan_offset"])
-            else:
-                p_off = self._heat_offset_for_level(p_cfg, heat_lvl)
+            p_off = self._slot_price_offset(p_cfg, slot, heat_lvl)
             w_now = min(forecast, key=lambda f: abs(float(f.get("ts", ts)) - ts)) if forecast else {}
             tel_at = tel
             if w_now.get("temp") is not None:
@@ -274,6 +278,17 @@ class DiagnosticsScheduleMixin:
                 tel_at["outdoor_temp"] = w_now.get("temp")
             w_eval = self._eval_weather(config, tel_at, forecast, ts)
             planned = _round_step(_clamp(base_s1 + in_off + w_eval["offset"] + p_off, min_off, max_off), step)
+            sim_keys: Dict[str, Any] = {}
+            if sim_config is not None:
+                sim_w = float(self._eval_weather(sim_config, tel_at, forecast, ts).get("offset", 0.0))
+                sim_p = self._slot_price_offset(sim_config.get("price", {}), slot, heat_lvl)
+                sim_keys = {
+                    "sim_weather_offset": round(sim_w, 2),
+                    "sim_price_offset": round(sim_p, 2),
+                    "sim_planned_offset_s1": _round_step(
+                        _clamp(base_s1 + in_off + sim_w + sim_p, min_off, max_off), step
+                    ),
+                }
 
             how_idx = week_hour_index(ts)
             if strategy == "vv_ai":
@@ -334,5 +349,14 @@ class DiagnosticsScheduleMixin:
                 "hw_target_temp": hw_target_t,
                 "vv_profile_drop_c": round(float(profile_168[how_idx]), 2),
                 "hw_boost": hw_code >= 2,
+                **sim_keys,
             })
         return timeline
+
+    def _slot_price_offset(self, p_cfg: Dict[str, Any], slot: Dict[str, Any], heat_lvl: str) -> float:
+        """The price part of the curve offset in one schedule slot."""
+        if not p_cfg.get("enabled", True):
+            return 0.0
+        if slot.get("plan_offset") is not None:
+            return float(slot["plan_offset"])
+        return self._heat_offset_for_level(p_cfg, heat_lvl)
