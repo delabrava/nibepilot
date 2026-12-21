@@ -23,11 +23,12 @@ backend, UI och tester.
 | 11. Pendlingsvakt utan låsning | 1.9.40.3 | se del 11 | `tests/test_hunting_freeze_switch.py` | 7 |
 | 12. COP-kort i Översikten | 1.9.41.2 | se del 12 | `tests/test_cop_card.py` | 17 |
 | 13. Luft-luftvärmepump: visa och logga | 1.9.41.3–1.9.41.5 | se del 13 | `tests/test_air_air_view.py` | 22 |
+| 14. Väder och Elpris i simulering | 1.9.41.6 | `12450d3`, `bf6e2b0`, `353e1d3` | `tests/test_fork_simulate_modules.py` | 14 |
 
 Köra testerna:
 
 ```sh
-python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py tests/test_kpi_compressor_airflow_heater.py tests/test_cop_card.py tests/test_air_air_view.py
+python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py tests/test_kpi_compressor_airflow_heater.py tests/test_cop_card.py tests/test_air_air_view.py tests/test_fork_simulate_modules.py
 ```
 
 `test_price_display_without_control.py::test_fork_version` kontrollerar
@@ -72,6 +73,7 @@ ser en ny version när forken ändras:
 | 1.9.41.3 | 2026-12-20 | Egen sida för luft-luftvärmepumpen: läge, börvärde och fläkt visas och loggas bredvid innegivaren, ingen styrning (del 13) |
 | 1.9.41.4 | 2026-12-20 | Luft-luftvärmepumpens börvärde, egen givare, läge och fläkt finns med i *7d Rådata (CSV)* (del 13) |
 | 1.9.41.5 | 2026-12-20 | Knappen *Rensa loggen* på luft-luftsidan tar bort loggade ändringar, till exempel efter manuella prov (del 13) |
+| 1.9.41.6 | 2026-12-21 | Väder och Elpris kan köras i simulering: de räknas och visas men påverkar inte pumpen (del 14) |
 
 ---
 
@@ -669,6 +671,32 @@ svenska och engelska och räkningen av ändringar.
 
 ---
 
+## 14. Väder och Elpris i simulering
+
+Version 1.9.41.6. Gör det möjligt att prova väder- och elprisstyrningen
+innan de får styra pumpen, medan resten av NibePilot styr på riktigt.
+
+- Under *Aktivera väderprognosstyrning* och *Aktivera elprisstyrning*
+  finns brytaren *Endast simulering (påverkar inte pumpen)*. Den visas
+  bara när modulen är på och slås av när modulen stängs av.
+- I simulering räknar modulen som vanligt (prognos, timplan,
+  prisnivåer), men pumpen styrs exakt som när modulen är avstängd. Det
+  gäller kurvjusteringen, snabbstart av gradminuter, varmvattenstrategin
+  *Elprisnivåer* och 36 h-schemat. Effektvakten och VV-AI:s eget prisval
+  under Varmvatten påverkas inte, precis som när modulen är avstängd.
+- Det modulen skulle ha gett visas i orange: statusmärket
+  (*Simulering • −0,6 K*), rutorna *Väder* och *Kurvjustering från
+  elpris* (*Simulering – skrivs inte till pumpen*) och en streckad bricka
+  i *Varför styr NibePilot så här?* som inte räknas in i *Kurva S1*.
+- Sensorerna i Home Assistant, beslutsloggen och sammanfattningen visar
+  bara det som verkligen styr pumpen.
+
+`tests/test_fork_simulate_modules.py` kontrollerar att simulering styr
+identiskt med Av, att den visar samma bidrag som skarp styrning, att
+brytaren nollställs med modulen och att texterna finns på båda språken.
+
+---
+
 ## Inte gjort ännu
 
 - Inget av detta är skickat som pull request till upstream.
@@ -680,3 +708,5 @@ svenska och engelska och räkningen av ändringar.
   rådgivande läge som visar vilket börvärde NibePilot skulle sätta, sedan
   styrning av börvärdet så att den går ner i vila i stället för att
   stängas av.
+- Simulerade värden för Väder och Elpris i 36 h-graferna och i
+  historiken, för att kunna jämföra över flera dygn.
