@@ -29,6 +29,7 @@ from backend.cop import InstantCopTracker, air_cop_mapped, counters_mapped
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.explain import explain_cycle
+from backend.engine.ctl_common import module_controls
 from backend.engine.safety_validator import SafetyValidator
 from backend.entity_specs import (
     export_connection_profiles_for_client,
@@ -180,8 +181,8 @@ class NibePilotApp:
         qm = cfg.get("quick_modes", {})
         auto_heat_on = (
             bool(cfg.get("indoor", {}).get("enabled"))
-            or bool(cfg.get("weather", {}).get("enabled"))
-            or bool(cfg.get("price", {}).get("enabled"))
+            or module_controls(cfg, "weather")
+            or module_controls(cfg, "price")
             or bool(cfg.get("solar", {}).get("enabled"))
             or bool(cfg.get("price", {}).get("peak_shaving_enabled"))
             or bool(qm.get("away_mode_enabled"))

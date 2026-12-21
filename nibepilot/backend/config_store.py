@@ -246,6 +246,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     "weather": {
         "enabled": False,
+        # fork 1.9.41.6: compute and show the weather part, but never let it
+        # reach the pump (the pump is controlled as if weather were off).
+        "simulate": False,
         "source": "auto",  # "auto" (SMHI/Open-Meteo + HA fallback), "ha_entity", "coordinates"
         "lookahead_hours": 6,
         "heat_curve_fallback": 7.0,
@@ -263,6 +266,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     "price": {
         "enabled": False,
+        # fork 1.9.41.6: compute and show the price part, but never let it
+        # reach the pump (the pump is controlled as if price were off).
+        "simulate": False,
         "source": "auto",  # "auto" (HA sensor -> Tibber API -> spot API), "ha_sensor", "tibber_api", "spot_api"
         "pricing_mode": "trading",  # "trading" (relative), "fixed" (user SEK/kWh thresholds), "hybrid" (trading + fixed overrides)
         "fixed_very_cheap_sek": 0.30,
@@ -414,8 +420,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 
 PARENT_CHILD_TOGGLES = {
     "indoor": ("enabled", ["dm_brake_enabled", "dm_reset_enabled"]),
-    "weather": ("enabled", ["wind_enabled", "sun_enabled"]),
-    "price": ("enabled", ["include_vat", "min_indoor_guard_enabled", "fast_start_dm_enabled"]),
+    "weather": ("enabled", ["wind_enabled", "sun_enabled", "simulate"]),
+    "price": ("enabled", ["include_vat", "min_indoor_guard_enabled", "fast_start_dm_enabled", "simulate"]),
     "hotwater": (
         "enabled",
         [

@@ -26,8 +26,11 @@ from backend.engine.ctl_common import (  # noqa: F401
     _measured_degree_minutes,
     _room_sensor_use_enabled,
     _round_step,
+    control_config,
     parse_local_return_ts,
     room_sensor_controls_heating,
+    simulated_modules,
+    simulated_part,
 )
 from backend.engine.ctl_hotwater import HotwaterMixin
 from backend.engine.ctl_diagnostics import DiagnosticsScheduleMixin
@@ -90,6 +93,13 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         """Compute all control decisions, VV-AI plan, diagnostics, and 36h schedule."""
         now = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
 
+        # fork 1.9.41.6: a module in simulation is computed with the user's
+        # config for display only; everything that controls the pump runs on
+        # a config where that module is off, so the pump sees no difference.
+        full_config = config
+        sims = simulated_modules(full_config)
+        config = control_config(full_config)
+
         rules = resolve_rules(config)
         # v1.9.39: only Skarp drift persists the governor; any mode change
         # starts again from the pump's real offset.
@@ -105,6 +115,12 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         away_state = self._eval_away_state(config, telemetry, now)
         indoor_res = self._eval_indoor(config, telemetry, now, away_state=away_state)
         weather_res = self._eval_weather(config, telemetry, weather_forecast, now)
+        weather_sim = (
+            self._eval_weather(full_config, telemetry, weather_forecast, now) if "weather" in sims else None
+        )
+        # The simulated price runs first: it is the only call that does the
+        # full price evaluation, as it would in real control.
+        price_sim = self._eval_price(full_config, telemetry, prepared_slots, now) if "price" in sims else None
         price_res = self._eval_price(config, telemetry, prepared_slots, now)
         solar_res = self._eval_solar(config, telemetry, now)
         combined = self._combine_and_guard(
@@ -133,6 +149,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
 
         reasons_sv: List[str] = []
         reasons_en: List[str] = []
+        # The summary says what really controls the pump, so simulated parts
+        # (offset 0, no reason) add nothing to it.
         for part in (indoor_res, weather_res, price_res, solar_res, away_state, combined, hotwater_res, fan_res):
             if part.get("reason_sv"):
                 reasons_sv.append(part["reason_sv"])
@@ -155,8 +173,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "mode": config.get("operation_mode", "simulation"),
             "away": away_state,
             "indoor": indoor_res,
-            "weather": weather_res,
-            "price": price_res,
+            "weather": simulated_part(weather_sim) if weather_sim is not None else weather_res,
+            "price": simulated_part(price_sim) if price_sim is not None else price_res,
             "solar": solar_res,
             "combined": combined,
             "hotwater": hotwater_res,

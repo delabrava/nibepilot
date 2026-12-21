@@ -113,3 +113,69 @@ def room_sensor_controls_heating(use_raw: Any, factor: Any) -> bool:
     if use_on is True:
         return True if fac is None else fac > 0.05
     return fac is not None and fac > 0.05
+
+
+# fork 1.9.41.6: modules that can run in simulation only. A simulated module
+# is computed and shown, but the pump is controlled exactly as if it were off.
+SIMULATABLE_MODULES = ("weather", "price")
+
+
+def simulated_modules(config: Dict[str, Any]) -> frozenset:
+    """Modules that are on, but set to simulation only."""
+    out = set()
+    for name in SIMULATABLE_MODULES:
+        sec = config.get(name)
+        if isinstance(sec, dict) and sec.get("enabled") and sec.get("simulate"):
+            out.add(name)
+    return frozenset(out)
+
+
+def module_controls(config: Dict[str, Any], name: str) -> bool:
+    """True when a module is on and really controls the pump (not simulated)."""
+    sec = config.get(name)
+    return isinstance(sec, dict) and bool(sec.get("enabled")) and not (
+        name in SIMULATABLE_MODULES and bool(sec.get("simulate"))
+    )
+
+
+def control_config(config: Dict[str, Any]) -> Dict[str, Any]:
+    """The config the pump is controlled with: simulated modules are off.
+
+    Returns the same object when nothing is simulated. Otherwise a shallow
+    copy where only the simulated sections are copied and switched off.
+    """
+    sims = simulated_modules(config)
+    if not sims:
+        return config
+    out = dict(config)
+    for name in sims:
+        sec = dict(config[name])
+        sec["enabled"] = False
+        out[name] = sec
+    return out
+
+
+def simulated_part(sim_res: Dict[str, Any]) -> Dict[str, Any]:
+    """A simulated module's result, as shown in the evaluation.
+
+    Everything the module computed is kept for display, with the parts that
+    would control the pump moved to sim_* keys. offset is 0 and dm_override
+    is None, since that is what really reaches the pump. Other readers of
+    the evaluation (HA sensors, the explain log, the safety check) therefore
+    see the real control, and only the UI reads the sim_* keys.
+    """
+    out = dict(sim_res)
+    out["simulated"] = True
+    out["enabled"] = False
+    out["sim_offset"] = float(sim_res.get("offset") or 0.0)
+    out["offset"] = 0.0
+    if "dm_override" in sim_res:
+        out["sim_dm_override"] = sim_res.get("dm_override")
+        out["dm_override"] = None
+    if "indoor_floor_blocked" in sim_res:
+        out["indoor_floor_blocked"] = False
+    out["sim_reason_sv"] = str(sim_res.get("reason_sv") or "")
+    out["sim_reason_en"] = str(sim_res.get("reason_en") or "")
+    out["reason_sv"] = ""
+    out["reason_en"] = ""
+    return out
