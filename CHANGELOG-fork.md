@@ -23,7 +23,7 @@ backend, UI och tester.
 | 11. Pendlingsvakt utan låsning | 1.9.40.3 | se del 11 | `tests/test_hunting_freeze_switch.py` | 7 |
 | 12. COP-kort i Översikten | 1.9.41.2 | se del 12 | `tests/test_cop_card.py` | 17 |
 | 13. Luft-luftvärmepump: visa och logga | 1.9.41.3–1.9.41.5 | se del 13 | `tests/test_air_air_view.py` | 22 |
-| 14. Väder och Elpris i simulering | 1.9.41.6 | `12450d3`, `bf6e2b0`, `353e1d3` | `tests/test_fork_simulate_modules.py` | 14 |
+| 14. Väder och Elpris i simulering | 1.9.41.6–1.9.41.7 | `12450d3`, `bf6e2b0`, `353e1d3`, `86415db`, `33b44f2`, `4db866c` | `tests/test_fork_simulate_modules.py` | 16 |
 
 Köra testerna:
 
@@ -74,6 +74,7 @@ ser en ny version när forken ändras:
 | 1.9.41.4 | 2026-12-20 | Luft-luftvärmepumpens börvärde, egen givare, läge och fläkt finns med i *7d Rådata (CSV)* (del 13) |
 | 1.9.41.5 | 2026-12-20 | Knappen *Rensa loggen* på luft-luftsidan tar bort loggade ändringar, till exempel efter manuella prov (del 13) |
 | 1.9.41.6 | 2026-12-21 | Väder och Elpris kan köras i simulering: de räknas och visas men påverkar inte pumpen (del 14) |
+| 1.9.41.7 | 2026-12-21 | Streckad simulerad linje i 36 h-graferna för Väder och Elpris (del 14) |
 
 ---
 
@@ -690,6 +691,11 @@ innan de får styra pumpen, medan resten av NibePilot styr på riktigt.
   i *Varför styr NibePilot så här?* som inte räknas in i *Kurva S1*.
 - Sensorerna i Home Assistant, beslutsloggen och sammanfattningen visar
   bara det som verkligen styr pumpen.
+- Från 1.9.41.7 visar 36 h-graferna en streckad orange linje i
+  simulering. I *Väderprognos 36 h* är det väderdelen timme för timme. I
+  *Framåtplanering 36 h* är det hela kurvjusteringen om de simulerade
+  modulerna hade styrt (grund + inne + väder + pris, avrundat till
+  pumpens steg). Den heldragna linjen visar fortfarande det som skrivs.
 
 `tests/test_fork_simulate_modules.py` kontrollerar att simulering styr
 identiskt med Av, att den visar samma bidrag som skarp styrning, att
@@ -708,5 +714,5 @@ brytaren nollställs med modulen och att texterna finns på båda språken.
   rådgivande läge som visar vilket börvärde NibePilot skulle sätta, sedan
   styrning av börvärdet så att den går ner i vila i stället för att
   stängas av.
-- Simulerade värden för Väder och Elpris i 36 h-graferna och i
-  historiken, för att kunna jämföra över flera dygn.
+- Simulerade värden för Väder och Elpris i historiken, för att kunna
+  jämföra över flera dygn i efterhand.
