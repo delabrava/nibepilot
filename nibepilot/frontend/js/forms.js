@@ -384,7 +384,7 @@
       ["hw", "hotwater_charging", withHint("hotwater_charging", "BT6 Varmvatten Laddning", extHwNote), true],
       ["hw", "hotwater_demand_mode", withHint("hotwater_demand_mode", "Varmvattenläge"), true],
       ["hw", "hotwater_temp_lux", withHint("hotwater_temp_lux", "Tillfällig Lyx / Extra VV"), true],
-      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering", req("kräver VV-AI + NibeGW", "requires VV-AI + NibeGW")), hwStrategy === "vv_ai" && (connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim()))],
+      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering", req("NibeGW; behövs för VV-läge Stopp", "NibeGW; needed for hot water mode Stop")), connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim())],
       ["hw", "hw_stop_eco", withHint("hw_stop_eco", "VV Stopptemp Ekonomi", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_eco")],
       ["hw", "hw_stop_normal", withHint("hw_stop_normal", "VV Stopptemp Normal", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_normal")],
       ["hw", "hw_stop_lux", withHint("hw_stop_lux", "VV Stopptemp Lyx", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_lux")],
@@ -787,7 +787,16 @@
     // ----------------------------------------------------------------
     // 3. ELECTRICITY PRICE (1-Column Sliders + Floor Guard + Fast-Start DM)
     // ----------------------------------------------------------------
-    let priceBody = collapsedHint();
+    // v1.9.43 (#74): the pace limits how fast the whole curve offset moves
+    // (base, indoor, weather and price), so it is shown even when price
+    // control is off.
+    const aggrField = selectField("price.aggressiveness", "lbl_aggressiveness", c.price.aggressiveness || "auto", [
+      ["auto", t("opt_aggr_auto")],
+      ["cautious", t("opt_aggr_cautious")],
+      ["normal", t("opt_aggr_normal")],
+      ["active", t("opt_aggr_active")],
+    ], "desc_aggressiveness");
+    let priceBody = collapsedHint() + `<div class="slider-stack">${aggrField}</div>`;
     if (c.price.enabled) {
       const showArea = c.price.source !== "ha_sensor" && c.price.source !== "tibber_api";
       const showTibber = c.price.source === "tibber_api" || c.price.source === "auto";
@@ -806,12 +815,7 @@
           ["fixed", t("opt_pmode_fixed")],
           ["hybrid", t("opt_pmode_hybrid")],
         ]) +
-        selectField("price.aggressiveness", "lbl_aggressiveness", c.price.aggressiveness || "auto", [
-          ["auto", t("opt_aggr_auto")],
-          ["cautious", t("opt_aggr_cautious")],
-          ["normal", t("opt_aggr_normal")],
-          ["active", t("opt_aggr_active")],
-        ], "desc_aggressiveness") +
+        aggrField +
         (showFixedThresholds
           ? `<div class="info-box-section" style="margin-top:0;">` +
             sliderField("price.fixed_very_cheap_sek", "lbl_fix_vcheap", c.price.fixed_very_cheap_sek ?? 0.30, 0.0, 2.5, 0.05, " kr") +
