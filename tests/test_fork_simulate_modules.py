@@ -52,6 +52,11 @@ def _cfg(weather: str = "off", price: str = "off") -> dict:
     return cfg
 
 
+def _real(schedule):
+    """The schedule without the simulated keys (what really controls)."""
+    return [{k: v for k, v in e.items() if not k.startswith("sim_")} for e in schedule]
+
+
 def _eval(cfg: dict, now: float, forecast=None, slots=None) -> dict:
     eng = ControlEngine(seed_demo=False)
     return eng.evaluate(cfg, dict(TEL), forecast or [], slots or [], now_ts=now)
@@ -103,7 +108,7 @@ class TestWeatherSimulation(unittest.TestCase):
 
     def test_simulation_controls_like_off(self) -> None:
         self.assertEqual(self.sim["combined"]["offset_s1"], self.off["combined"]["offset_s1"])
-        self.assertEqual(self.sim["schedule"], self.off["schedule"])
+        self.assertEqual(_real(self.sim["schedule"]), self.off["schedule"])
 
     def test_simulation_shows_live_part(self) -> None:
         w = self.sim["weather"]
@@ -119,6 +124,16 @@ class TestWeatherSimulation(unittest.TestCase):
 
     def test_live_has_no_sim_keys(self) -> None:
         self.assertNotIn("simulated", self.live["weather"])
+        self.assertNotIn("sim_weather_offset", self.live["schedule"][0])
+
+    def test_schedule_sim_line_is_the_live_plan(self) -> None:
+        sim, live = self.sim["schedule"], self.live["schedule"]
+        self.assertEqual(len(sim), len(live))
+        self.assertTrue(any(e["weather_offset"] != 0 for e in live))
+        for s_e, l_e in zip(sim, live):
+            self.assertEqual(s_e["sim_weather_offset"], l_e["weather_offset"])
+            self.assertEqual(s_e["sim_planned_offset_s1"], l_e["planned_offset_s1"])
+            self.assertEqual(s_e["weather_offset"], 0.0)
 
 
 class TestPriceSimulation(unittest.TestCase):
@@ -140,7 +155,7 @@ class TestPriceSimulation(unittest.TestCase):
         self.assertEqual(self.sim["combined"]["offset_s1"], self.off["combined"]["offset_s1"])
         self.assertEqual(self.sim["combined"].get("dm_override"), self.off["combined"].get("dm_override"))
         self.assertEqual(self.sim["hotwater"], self.off["hotwater"])
-        self.assertEqual(self.sim["schedule"], self.off["schedule"])
+        self.assertEqual(_real(self.sim["schedule"]), self.off["schedule"])
 
     def test_simulation_shows_live_part(self) -> None:
         p = self.sim["price"]
@@ -151,6 +166,13 @@ class TestPriceSimulation(unittest.TestCase):
         self.assertEqual(p["sim_offset"], self.live["price"]["offset"])
         self.assertEqual(p["heat_level"], self.live["price"]["heat_level"])
         self.assertEqual(p["current_price"], self.live["price"]["current_price"])
+
+    def test_schedule_sim_line_is_the_live_plan(self) -> None:
+        sim, live = self.sim["schedule"], self.live["schedule"]
+        self.assertEqual(len(sim), len(live))
+        self.assertTrue(any(e["sim_price_offset"] != 0 for e in sim))
+        for s_e, l_e in zip(sim, live):
+            self.assertEqual(s_e["sim_planned_offset_s1"], l_e["planned_offset_s1"])
 
     def test_price_levels_hot_water_runs_normal_in_simulation(self) -> None:
         slots = _slots()
@@ -167,7 +189,7 @@ class TestPriceSimulation(unittest.TestCase):
 class TestUi(unittest.TestCase):
     def test_texts_in_both_languages(self) -> None:
         i18n = (ROOT / "nibepilot" / "frontend" / "i18n.js").read_text(encoding="utf-8")
-        for key in ("badge_sim:", "sim_not_written:", "lbl_sim_only:", "desc_sim_weather:", "desc_sim_price:"):
+        for key in ("leg_sim_weather:", "leg_sim_plan:", "badge_sim:", "sim_not_written:", "lbl_sim_only:", "desc_sim_weather:", "desc_sim_price:"):
             self.assertEqual(i18n.count(key), 2, key)
         for key in ('"weather.simulate": {', '"price.simulate": {'):
             self.assertEqual(i18n.count(key), 2, key)
@@ -179,6 +201,12 @@ class TestUi(unittest.TestCase):
         app = (ROOT / "nibepilot" / "frontend" / "app.js").read_text(encoding="utf-8")
         self.assertIn('"weather.simulate"]', app)
         self.assertIn('"price.simulate"]', app)
+        charts = (ROOT / "nibepilot" / "frontend" / "js" / "charts.js").read_text(encoding="utf-8")
+        self.assertIn("s.sim_weather_offset", charts)
+        self.assertIn("s.sim_planned_offset_s1", charts)
+        html = (ROOT / "nibepilot" / "frontend" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="weatherLegendSim"', html)
+        self.assertIn('id="scheduleLegendSim"', html)
 
 
 if __name__ == "__main__":
