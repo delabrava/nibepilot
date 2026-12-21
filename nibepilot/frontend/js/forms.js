@@ -22,6 +22,17 @@
       </div>`;
   }
 
+  // fork 1.9.41.6: "simulation only" switch under a module's master toggle.
+  // On: the module is computed and shown, but the pump is controlled as if
+  // the module were off. Only shown while the module is on.
+  function simulateBox(section, sec) {
+    if (!sec || !sec.enabled) return "";
+    return `
+      <div class="sub-feature-box sim-box${sec.simulate ? " is-sim" : ""}">
+        ${toggleField(`${section}.simulate`, "lbl_sim_only", Boolean(sec.simulate), false, `desc_sim_${section}`)}
+      </div>`;
+  }
+
   function subFeatureBox(path, labelKey, isEnabled, innerFieldsHtml, descKey = "") {
     return `
       <div class="sub-feature-box">
@@ -719,7 +730,9 @@
         );
     }
     document.getElementById("formWeather").innerHTML =
-      toggleField("weather.enabled", "sec_weather_enable", c.weather.enabled, true) + weatherBody;
+      toggleField("weather.enabled", "sec_weather_enable", c.weather.enabled, true) +
+      simulateBox("weather", c.weather) +
+      weatherBody;
 
     // ----------------------------------------------------------------
     // 3. ELECTRICITY PRICE (1-Column Sliders + Floor Guard + Fast-Start DM)
@@ -831,7 +844,10 @@
       "desc_solar_surplus"
     );
     document.getElementById("formPrice").innerHTML =
-      toggleField("price.enabled", "sec_price_enable", c.price.enabled, true) + priceBody + solarBox;
+      toggleField("price.enabled", "sec_price_enable", c.price.enabled, true) +
+      simulateBox("price", c.price) +
+      priceBody +
+      solarBox;
 
     // ----------------------------------------------------------------
     // 4. GLOBAL SAFETY & AUXILIARY HEATER GUARD

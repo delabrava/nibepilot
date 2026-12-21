@@ -213,6 +213,12 @@ window.NIBEPILOT_I18N = {
     status_off_collapsed: "Avstängd – slå på brytaren ovan för att öppna inställningarna.",
     badge_off: "Avstängd",
     badge_active: "Aktiv",
+    // fork 1.9.41.6: simulation only for Väder and Elpris
+    badge_sim: "Simulering",
+    sim_not_written: "Simulering – skrivs inte till pumpen",
+    lbl_sim_only: "Endast simulering (påverkar inte pumpen)",
+    desc_sim_weather: "Väderdelen räknas och visas, men läggs inte på kurvjusteringen. Pumpen styrs som om väderstyrningen var avstängd.",
+    desc_sim_price: "Elprisdelen räknas och visas, men når inte pumpen: ingen kurvjustering för pris och ingen snabbstart av gradminuter. Pumpen styrs som om elprisstyrningen var avstängd.",
     badge_impact_now: "Påverkan nu",
     ent_cat_temps: "1. Temperaturgivare (Läses)",
     ent_cat_writes: "2. Styrregister i Nibe (Skrivbara)",
@@ -1078,6 +1084,12 @@ window.NIBEPILOT_I18N = {
     status_off_collapsed: "Disabled — turn on the switch above to configure.",
     badge_off: "Disabled",
     badge_active: "Active",
+    // fork 1.9.41.6: simulation only for Weather and Price
+    badge_sim: "Simulation",
+    sim_not_written: "Simulation – not written to the pump",
+    lbl_sim_only: "Simulation only (does not affect the pump)",
+    desc_sim_weather: "The weather part is computed and shown, but not added to the curve offset. The pump is controlled as if weather control were off.",
+    desc_sim_price: "The price part is computed and shown, but it does not reach the pump: no price curve offset and no degree-minute fast start. The pump is controlled as if price control were off.",
     badge_impact_now: "Impact now",
     ent_cat_temps: "1. Temperature Sensors (Read)",
     ent_cat_writes: "2. Nibe Control Registers (Writable)",
@@ -1830,6 +1842,20 @@ window.NIBEPILOT_HELP = {
       off: "Pumpen fortsätter köra på sin beräknade framledning tills kurvsänkningen hunnit ikapp.",
       tip: "Tips: En favoritfunktion för alla som har kamin eller stora fönster i söderläge!"
     },
+    "weather.simulate": {
+      title: "Väder i simulering",
+      what: "Väderstyrningen räknar som vanligt på prognosen och visar vad den skulle ha gjort, men inget av det når pumpen.",
+      on: "Rutan Väder, översikten och Varför styr visar väderdelen i orange med texten Simulering. Kurvjusteringen som skrivs till pumpen räknas utan väderdelen, precis som när väderstyrningen är avstängd.",
+      off: "Väderdelen läggs på kurvjusteringen och styr pumpen på riktigt.",
+      tip: "Låt den gå i simulering några dagar och jämför: hade väderdelen höjt i tid före kalla nätter och sänkt före milda dagar? Stäng sedan av simuleringen för att låta den styra."
+    },
+    "price.simulate": {
+      title: "Elpris i simulering",
+      what: "Elprisstyrningen räknar timplan, prisnivåer och bidrag som vanligt och visar dem, men inget av det når pumpen.",
+      on: "Elprisrutan visar nivåer och det bidrag (±K) den skulle ha gett, märkt Simulering. Pumpen styrs som om elprisstyrningen var avstängd: ingen kurvjustering för pris, ingen snabbstart av gradminuter, och varmvattenstrategin Elprisnivåer kör Normal. VV-AI:s eget prisval under Varmvatten påverkas inte av det här, precis som när elprisstyrningen är avstängd.",
+      off: "Elprisdelen styr pumpen på riktigt.",
+      tip: "Bra för att se hur ofta och hur mycket priset skulle ha flyttat kurvan innan du släpper på den."
+    },
     "weather.enabled": {
       title: "Väderprognosstyrning",
       what: "Ett hus med golvvärme eller element är trögt – när kylan väl slagit till ute tar det timmar innan värmen hinner fram. Prognosstyrningen tittar flera timmar framåt.",
@@ -2121,6 +2147,20 @@ window.NIBEPILOT_HELP = {
       on: "Resets degree minutes to 0 when indoor temp rises +0.8 °C above your target so the compressor can rest.",
       off: "The heat pump keeps running until curve adjustments slowly catch up.",
       tip: "Tip: Essential if you use a fireplace or have large south-facing windows!"
+    },
+    "weather.simulate": {
+      title: "Weather in simulation",
+      what: "Weather control computes from the forecast as usual and shows what it would have done, but none of it reaches the pump.",
+      on: "The Weather box, the overview and Why show the weather part in orange, marked Simulation. The curve offset written to the pump is computed without it, exactly as with weather control off.",
+      off: "The weather part is added to the curve offset and really controls the pump.",
+      tip: "Run it in simulation for a few days and compare: would it have raised in time before cold nights and lowered before mild days? Then turn simulation off to let it control."
+    },
+    "price.simulate": {
+      title: "Price in simulation",
+      what: "Price control computes the hourly plan, price levels and its part as usual and shows them, but none of it reaches the pump.",
+      on: "The price box shows the levels and the part (±K) it would have given, marked Simulation. The pump is controlled as if price control were off: no price curve offset, no degree-minute fast start, and the Price levels hot water strategy runs Normal. VV-AI's own price choice under Hot water is not affected, exactly as with price control off.",
+      off: "The price part really controls the pump.",
+      tip: "Good for seeing how often and how much the price would have moved the curve before you let it."
     },
     "weather.enabled": {
       title: "Weather Forecast Control",

@@ -432,6 +432,24 @@ details.decision-banner .decision-now {
   font-size: 13px;
 }
 
+/* fork 1.9.41.6: simulated module part (shown, not written to the pump). */
+.chip-sim {
+  background: transparent;
+  border-style: dashed;
+  border-color: rgba(255, 159, 10, 0.6);
+  color: var(--amber);
+}
+
+.module-status-pill.is-active.is-sim {
+  background: rgba(255, 159, 10, 0.14);
+  border-color: rgba(255, 159, 10, 0.45);
+  color: var(--amber);
+}
+
+.sim-box.is-sim {
+  border-color: rgba(255, 159, 10, 0.55);
+}
+
 .chip-guard {
   background: rgba(255, 159, 10, 0.16);
   border-color: rgba(255, 159, 10, 0.4);

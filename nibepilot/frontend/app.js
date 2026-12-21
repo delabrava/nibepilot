@@ -515,8 +515,8 @@
 
     const MASTER_CASCADES = {
       "indoor.enabled": ["indoor.draft_guard_enabled"],
-      "weather.enabled": ["weather.wind_enabled", "weather.sun_enabled"],
-      "price.enabled": ["price.include_vat", "price.min_indoor_guard_enabled"],
+      "weather.enabled": ["weather.wind_enabled", "weather.sun_enabled", "weather.simulate"],
+      "price.enabled": ["price.include_vat", "price.min_indoor_guard_enabled", "price.simulate"],
       "hotwater.enabled": [
         "hotwater.vv_ai_learning_enabled",
         "hotwater.vv_ai_use_price",
@@ -1323,10 +1323,14 @@
     const mods = [];
     const ind = ev.indoor || {};
     mods.push({ tab: "indoor", on: Boolean(c.indoor && c.indoor.enabled), val: k(ind.offset_s1), sub: reason(ind) });
-    const wea = ev.weather || {};
-    mods.push({ tab: "weather", on: Boolean(c.weather && c.weather.enabled), val: k(wea.offset), sub: reason(wea) });
-    const pr = ev.price || {};
-    mods.push({ tab: "price", on: Boolean(c.price && c.price.enabled), val: k(pr.offset), sub: reason(pr) });
+    // fork 1.9.41.6: a simulated module shows what it would have given.
+    const simReason = (part) => String((part && (isEn ? part.sim_reason_en : part.sim_reason_sv)) || "").trim();
+    const simMod = (tab, part, cfgSec) =>
+      part.simulated
+        ? { tab, on: Boolean(cfgSec && cfgSec.enabled), sim: true, val: k(part.sim_offset), sub: simReason(part) }
+        : { tab, on: Boolean(cfgSec && cfgSec.enabled), val: k(part.offset), sub: reason(part) };
+    mods.push(simMod("weather", ev.weather || {}, c.weather));
+    mods.push(simMod("price", ev.price || {}, c.price));
     if (c.solar && c.solar.enabled) {
       const sol = ev.solar || {};
       mods.push({ tab: "price", title: isEn ? "Solar surplus" : "Solöverskott", on: true, val: k(sol.offset), sub: reason(sol) });
@@ -1341,10 +1345,11 @@
     el.innerHTML = mods
       .map((m) => {
         const title = m.title || t(`tab_${m.tab}`);
-        const valTxt = m.on ? `${onTxt} · ${m.val}` : offTxt;
+        const valTxt = m.on ? `${m.sim ? t("badge_sim") : onTxt} · ${m.val}` : offTxt;
+        const valCls = m.on ? (m.sim ? "amber" : "green") : "";
         return `<button type="button" class="live-mini-box is-clickable${m.on ? "" : " is-off"}" data-goto-tab="${escapeHtml(m.tab)}">
           <div class="live-mini-label">${escapeHtml(title)}</div>
-          <div class="live-mini-val ${m.on ? "green" : ""}">${escapeHtml(valTxt)}</div>
+          <div class="live-mini-val ${valCls}">${escapeHtml(valTxt)}</div>
           ${m.on && m.sub ? `<div class="live-mini-sub">${escapeHtml(m.sub)}</div>` : ""}
         </button>`;
       })
@@ -1370,11 +1375,22 @@
     const indOff = Number((ev.indoor && ev.indoor.offset_s1) || 0);
     setBadge("badgeIndoorLive", c.indoor && c.indoor.enabled, `${t("badge_active")} • ${indOff >= 0 ? "+" : ""}${fmt(indOff, 1)} K`);
 
-    const weaOff = Number((ev.weather && ev.weather.offset) || 0);
-    setBadge("badgeWeatherLive", c.weather && c.weather.enabled, `${t("badge_active")} • ${weaOff >= 0 ? "+" : ""}${fmt(weaOff, 1)} K`);
+    // fork 1.9.41.6: in simulation the badge and tiles show the part the
+    // module would have given (sim_offset); it is not written to the pump.
+    const partOff = (part) => Number((part && (part.simulated ? part.sim_offset : part.offset)) || 0);
+    const simBadge = (id, part) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle("is-sim", Boolean(part && part.simulated));
+    };
+    const weaOff = partOff(ev.weather);
+    const weaLbl = ev.weather && ev.weather.simulated ? t("badge_sim") : t("badge_active");
+    setBadge("badgeWeatherLive", c.weather && c.weather.enabled, `${weaLbl} • ${weaOff >= 0 ? "+" : ""}${fmt(weaOff, 1)} K`);
+    simBadge("badgeWeatherLive", ev.weather);
 
-    const priOff = Number((ev.price && ev.price.offset) || 0);
-    setBadge("badgePriceLive", c.price && c.price.enabled, `${t("badge_active")} • ${priOff >= 0 ? "+" : ""}${fmt(priOff, 1)} K`);
+    const priOff = partOff(ev.price);
+    const priLbl = ev.price && ev.price.simulated ? t("badge_sim") : t("badge_active");
+    setBadge("badgePriceLive", c.price && c.price.enabled, `${priLbl} • ${priOff >= 0 ? "+" : ""}${fmt(priOff, 1)} K`);
+    simBadge("badgePriceLive", ev.price);
 
     const hw = ev.hotwater || {};
     setBadge("badgeHwLive", c.hotwater && c.hotwater.enabled, `${t("badge_active")} • ${hwModeName(hw.demand_mode || "normal")}`);
@@ -1460,7 +1476,12 @@
       { label: `${t("lbl_forecast_short")} (+${(c.weather && c.weather.lookahead_hours) || 6}h)`, val: fmt(wRes.forecast_temp, 1, " °C"), cls: "accent" },
       { label: state.lang === "en" ? "Wind" : "Vindstyrka", val: fmt(wRes.forecast_wind, 1, " m/s") },
       { label: state.lang === "en" ? "Solar" : "Solinstrålning", val: fmt(wRes.forecast_solar_wm2, 0, " W/m²") },
-      { label: t("lbl_weather_part"), val: `${weaOff >= 0 ? "+" : ""}${fmt(weaOff, 2)} K`, cls: weaOff !== 0 ? "amber" : "" },
+      {
+        label: t("lbl_weather_part"),
+        val: `${weaOff >= 0 ? "+" : ""}${fmt(weaOff, 2)} K`,
+        cls: weaOff !== 0 ? "amber" : "",
+        sub: wRes.simulated ? t("sim_not_written") : "",
+      },
       {
         label: state.lang === "en" ? "Weather source" : "Väderkälla",
         val: ({
@@ -1490,7 +1511,11 @@
       { label: state.lang === "en" ? "Heat Price Level" : "Elprisnivå Värme", val: formatPriceLevel(pRes.heat_level), cls: lvlColor(pRes.heat_level) },
       { label: state.lang === "en" ? "HW Price Level" : "Elprisnivå VV", val: formatPriceLevel(pRes.hw_level), cls: lvlColor(pRes.hw_level) },
       { label: state.lang === "en" ? "Spread / Avg" : "Spridning / Snitt", val: pRes.spread !== undefined ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}` : "—" },
-      { label: t("lbl_price_offset_k"), val: `${priOff >= 0 ? "+" : ""}${fmt(priOff, 2)} K` },
+      {
+        label: t("lbl_price_offset_k"),
+        val: `${priOff >= 0 ? "+" : ""}${fmt(priOff, 2)} K`,
+        sub: pRes.simulated ? t("sim_not_written") : "",
+      },
       // v1.9.15: show which price source is really used (short); the reason
       // another source was skipped goes in a full-width note under the strip.
       {
@@ -2132,11 +2157,20 @@
     if (state.config.indoor && state.config.indoor.enabled) {
       chipsHtml += `<span class="chip">${escapeHtml(t("lbl_indoor_part"))}: ${ind >= 0 ? "+" : ""}${fmt(ind, 1)}</span>`;
     }
+    // fork 1.9.41.6: a simulated part gets its own dashed chip and is not
+    // part of the total.
+    const partChip = (lblKey, part, val) => {
+      if (part && part.simulated) {
+        const sv = Number(part.sim_offset || 0);
+        return `<span class="chip chip-sim" title="${escapeHtml(t("sim_not_written"))}">${escapeHtml(t(lblKey))} (${escapeHtml(t("badge_sim").toLowerCase())}): ${sv >= 0 ? "+" : ""}${fmt(sv, 1)}</span>`;
+      }
+      return `<span class="chip">${escapeHtml(t(lblKey))}: ${val >= 0 ? "+" : ""}${fmt(val, 1)}</span>`;
+    };
     if (state.config.weather && state.config.weather.enabled) {
-      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_weather_part"))}: ${wea >= 0 ? "+" : ""}${fmt(wea, 1)}</span>`;
+      chipsHtml += partChip("lbl_weather_part", ev.weather, wea);
     }
     if (state.config.price && state.config.price.enabled) {
-      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_price_part"))}: ${pri >= 0 ? "+" : ""}${fmt(pri, 1)}</span>`;
+      chipsHtml += partChip("lbl_price_part", ev.price, pri);
     }
     chipsHtml += `<span class="chip chip-total">${escapeHtml(t("lbl_total_offset"))}: ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K</span>`;
     if (writeBlocked) {
