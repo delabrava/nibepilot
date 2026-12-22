@@ -28,7 +28,9 @@ from backend.ha_common import (  # noqa: F401
     _record_snapshot_profile,
     backup_read_plan,
     backup_value_keys,
+    has_full_backup_snapshot,
     logger,
+    valid_backup_hw_period,
 )
 
 
@@ -264,11 +266,50 @@ class ControlsMixin:
             )
 
         # 4. Hot water temporary luxury, period block (47134) & demand mode (47041)
-        if hw.get("enabled"):
-            hw_period_eid = ent.get("hotwater_period", "")
-            period_ok = SafetyValidator.entity_target_allowed(
-                "hotwater_period", hw_period_eid, config=config, entity_obj=self._last_states_cache.get(hw_period_eid)
+        hw_period_eid = ent.get("hotwater_period", "")
+        period_ok = SafetyValidator.entity_target_allowed(
+            "hotwater_period", hw_period_eid, config=config, entity_obj=self._last_states_cache.get(hw_period_eid)
+        )
+
+        def _snapshot_hw_period() -> Optional[float]:
+            return valid_backup_hw_period(config.get("pump_backup_snapshot"))
+
+        async def _maybe_restore_hw_period() -> None:
+            if not period_ok:
+                return
+            snap_period = _snapshot_hw_period()
+            if self._hw_period_forced_off:
+                restore_period = snap_period if snap_period is not None else 20.0
+            else:
+                current_period = self._cached_float(hw_period_eid)
+                if current_period is None or abs(current_period) >= 1e-9:
+                    self._hw_period_zero_no_backup_logged = False
+                    return
+                if snap_period is None:
+                    if not getattr(self, "_hw_period_zero_no_backup_logged", False):
+                        logger.warning(
+                            "VV Periodtid (47134) står på 0 utanför Stopp utan giltigt backupvärde — "
+                            "varmvattnet kan vara blockerat, sätt Period varmvatten i pumpen / "
+                            "Hot water period (47134) is 0 outside Stop with no valid backup value — "
+                            "hot water may be blocked, set Hot water period in the pump"
+                        )
+                        self._hw_period_zero_no_backup_logged = True
+                    return
+                restore_period = snap_period
+            self._hw_period_zero_no_backup_logged = False
+            await _try_write(
+                hw_period_eid,
+                str(restore_period),
+                lambda target=hw_period_eid, val=restore_period: self._set_number_if_changed(target, val),
+                entity_key="hotwater_period",
             )
+            if hw_period_eid not in self._write_fail_backoff:
+                self._hw_period_forced_off = False
+
+        has_valid_period_backup = _snapshot_hw_period() is not None
+        can_write_stop_period = period_ok and has_valid_period_backup
+
+        if hw.get("enabled"):
             # v1.9.43 (#69): Stop needs the period entity (47134). Without it
             # only the demand mode is written (Economy), which used to happen
             # silently. Log it once per stop episode.
@@ -279,9 +320,22 @@ class ControlsMixin:
                         "Mappa den under System & Entiteter / Hot water Stop: period time (47134) not mapped, only Economy is written"
                     )
                     self._hw_stop_unmapped_logged = True
+                self._hw_stop_no_backup_logged = False
+            elif hw.get("block_hw") and not has_valid_period_backup:
+                if not getattr(self, "_hw_stop_no_backup_logged", False):
+                    logger.warning(
+                        "VV Stopp: giltigt sparat ursprungsvärde (> 0) för VV Periodtid (47134) saknas — "
+                        "skriver inte 0, kör bara Ekonomi / Hot water Stop: no valid saved baseline (> 0) "
+                        "for Hot water period (47134) — not writing 0, falling back to Economy"
+                    )
+                    self._hw_stop_no_backup_logged = True
+                self._hw_stop_unmapped_logged = False
             elif not hw.get("block_hw"):
                 self._hw_stop_unmapped_logged = False
-            if hw.get("block_hw") and period_ok:
+                self._hw_stop_no_backup_logged = False
+            if hw.get("block_hw") and can_write_stop_period:
+                self._hw_stop_no_backup_logged = False
+                self._hw_period_zero_no_backup_logged = False
                 await _try_write(
                     hw_period_eid,
                     "0.0",
@@ -290,7 +344,7 @@ class ControlsMixin:
                 )
                 if hw_period_eid not in self._write_fail_backoff:
                     self._hw_period_forced_off = True
-            elif period_ok and hw.get("strategy") == "vv_ai":
+            elif not hw.get("block_hw") and period_ok and hw.get("strategy") == "vv_ai":
                 await _try_write(
                     hw_period_eid,
                     "20.0",
@@ -299,22 +353,8 @@ class ControlsMixin:
                 )
                 if hw_period_eid not in self._write_fail_backoff:
                     self._hw_period_forced_off = False
-            elif period_ok and self._hw_period_forced_off:
-                snap = config.get("pump_backup_snapshot") or {}
-                try:
-                    restore_period = float(snap.get("hotwater_period"))
-                except (TypeError, ValueError):
-                    restore_period = 20.0
-                if restore_period <= 0:
-                    restore_period = 20.0
-                await _try_write(
-                    hw_period_eid,
-                    str(restore_period),
-                    lambda target=hw_period_eid, val=restore_period: self._set_number_if_changed(target, val),
-                    entity_key="hotwater_period",
-                )
-                if hw_period_eid not in self._write_fail_backoff:
-                    self._hw_period_forced_off = False
+            elif not hw.get("block_hw"):
+                await _maybe_restore_hw_period()
             lux_eid = ent.get("hotwater_temp_lux", "")
             if SafetyValidator.entity_target_allowed(
                 "hotwater_temp_lux", lux_eid, config=config, entity_obj=self._last_states_cache.get(lux_eid)
@@ -334,7 +374,7 @@ class ControlsMixin:
 
                 await _try_write(lux_eid, "startHW=4" if want_lux else "off", _write_lux, record_action=want_lux, entity_key="hotwater_temp_lux")
             demand_mode = str(hw.get("demand_mode", "normal"))
-            if demand_mode == "blocked" and not period_ok:
+            if demand_mode == "blocked" and not can_write_stop_period:
                 demand_mode = "economy"
             hw_mode_eid = ent.get("hotwater_demand_mode", "")
             if demand_mode != "blocked" and SafetyValidator.entity_target_allowed(
@@ -346,6 +386,8 @@ class ControlsMixin:
                     lambda target=hw_mode_eid, mode=demand_mode: self._select_option_fuzzy_if_changed(target, mode),
                     entity_key="hotwater_demand_mode",
                 )
+        else:
+            await _maybe_restore_hw_period()
 
         # 5. Ventilation fan speed
         fan_eid = ent.get("fan_speed_mode", "")
@@ -533,6 +575,8 @@ class ControlsMixin:
             if kind == "float":
                 val = _parse_float(raw_state)
                 if val is not None:
+                    if snap_key == "hotwater_period" and (not math.isfinite(val) or val <= 0):
+                        continue
                     snap[snap_key] = round(val, 2)
             else:
                 snap[snap_key] = str(raw_state).strip()
@@ -579,7 +623,7 @@ class ControlsMixin:
         ps = config.get("pump_settings", {})
         snap = config.get("pump_backup_snapshot") or {}
         systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
-        has_backup = bool(backup_value_keys(snap))
+        has_backup = has_full_backup_snapshot(snap)
 
         if not self.is_connected_to_ha:
             if prefer_base_offset:
@@ -636,13 +680,16 @@ class ControlsMixin:
                         actions.append({"target": c_eid, "value": str(w_val if w_val is not None else base_val)})
 
             hw_p_eid = ent.get("hotwater_period", "")
-            if (not has_backup or "hotwater_period" in snap) and SafetyValidator.entity_target_allowed(
+            snap_hw_period = valid_backup_hw_period(snap)
+            if (not has_backup or snap_hw_period is not None or self._hw_period_forced_off) and SafetyValidator.entity_target_allowed(
                 "hotwater_period", hw_p_eid, config=config, entity_obj=self._last_states_cache.get(hw_p_eid)
             ):
-                period_val = float(snap["hotwater_period"] if "hotwater_period" in snap else 20.0)
+                period_val = float(snap_hw_period if snap_hw_period is not None else 20.0)
                 if await _attempt(hw_p_eid, lambda val=period_val, target=hw_p_eid: self._set_number_if_changed(target, val), entity_key="hotwater_period"):
                     w_hp = self._cached_float(hw_p_eid)
                     actions.append({"target": hw_p_eid, "value": str(w_hp if w_hp is not None else period_val)})
+                if not any(f.get("target") == hw_p_eid for f in self.restore_failures):
+                    self._hw_period_forced_off = False
 
             hw_m_eid = ent.get("hotwater_demand_mode", "")
             if (not has_backup or "hotwater_demand_mode" in snap) and SafetyValidator.entity_target_allowed(
