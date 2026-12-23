@@ -75,6 +75,7 @@ ser en ny version när forken ändras:
 | 1.9.41.5 | 2026-12-20 | Knappen *Rensa loggen* på luft-luftsidan tar bort loggade ändringar, till exempel efter manuella prov (del 13) |
 | 1.9.41.6 | 2026-12-21 | Väder och Elpris kan köras i simulering: de räknas och visas men påverkar inte pumpen (del 14) |
 | 1.9.41.7 | 2026-12-21 | Streckad simulerad linje i 36 h-graferna för Väder och Elpris (del 14) |
+| 1.9.56.1 | 2026-12-23 | Synk med upstream 1.9.42–1.9.56 (`e7a6a21`): innegivaren tappas inte när värdet står still, sena svar från NibeGW räknas som bekräftade, pausen vid ändring utanför NibePilot blir 45 minuter i stället för 6 timmar, varning när pumpen slutar värma, säkrare varmvattenstopp, översikten i klarspråk, måltemperatur från HA och export av beslutsloggen. Forkens funktioner är kvar och dolda funktioner är fortfarande dolda |
 
 ---
 
@@ -706,8 +707,8 @@ brytaren nollställs med modulen och att texterna finns på båda språken.
 ## Inte gjort ännu
 
 - Inget av detta är skickat som pull request till upstream.
-- Ärende till upstream om att *Styrningens tempo* inte går att nå utan
-  prisstyrning (utkast finns, inte skickat).
+- Import av en inställningsfil från före 1.9.55 tar tillbaka den gamla
+  pausen på 6 timmar.
 - COP med flödesmätaren BF1 (EP14) och en jämförelse mellan de tre
   sätten att räkna COP.
 - Samstyrning med luft-luftvärmepumpen (steg 2 och 3): först ett
