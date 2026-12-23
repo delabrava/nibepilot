@@ -4,8 +4,80 @@
 
   const NP = (window.NibePilot = window.NibePilot || {});
 
+  const SKIP_DEFAULT_PREFIXES = ["pump_profile.", "pump_settings.", "entities.", "location."];
+
+  function getDefaultForPath(path) {
+    if (!path || typeof path !== "string") return undefined;
+    if (SKIP_DEFAULT_PREFIXES.some((pfx) => path.startsWith(pfx))) return undefined;
+    const defs = NP.state && NP.state.configDefaults;
+    if (!defs || typeof defs !== "object") return undefined;
+    const parts = path.split(".");
+    let cur = defs;
+    for (let i = 0; i < parts.length; i++) {
+      if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+      if (!Object.prototype.hasOwnProperty.call(cur, parts[i])) return undefined;
+      cur = cur[parts[i]];
+    }
+    return cur;
+  }
+
+  NP.getDefaultForPath = getDefaultForPath;
+
+  function isSameAsDefault(val, defVal, kind) {
+    if (kind === "bool") return Boolean(val) === Boolean(defVal);
+    if (kind === "num") {
+      const n = Number(val);
+      const d = Number(defVal);
+      return Number.isFinite(n) && Number.isFinite(d) && Math.abs(n - d) <= 1e-6;
+    }
+    if (String(val ?? "") === String(defVal ?? "")) return true;
+    const sVal = String(val ?? "").trim();
+    const sDef = String(defVal ?? "").trim();
+    if (sVal !== "" && sDef !== "") {
+      const n = Number(sVal);
+      const d = Number(sDef);
+      if (Number.isFinite(n) && Number.isFinite(d)) return Math.abs(n - d) <= 1e-6;
+    }
+    return false;
+  }
+
+  function renderDefaultHint(path, isDiff, dispText) {
+    const { t, escapeHtml } = NP;
+    return `
+      <div class="field-default-row${isDiff ? "" : " hidden"}" data-default-row="${escapeHtml(path)}">
+        <span class="field-default-text">${escapeHtml(t("lbl_default_prefix"))} ${escapeHtml(dispText)}</span>
+        <button type="button" class="field-reset-btn" data-reset-field="${escapeHtml(path)}">${escapeHtml(t("btn_reset_field"))}</button>
+      </div>`;
+  }
+
+  NP.refreshFieldDefaultRow = function refreshFieldDefaultRow(el) {
+    if (!el || !el.dataset) return;
+    const path = el.dataset.cfgNum || el.dataset.cfgStr || el.dataset.cfgBool;
+    const defVal = getDefaultForPath(path);
+    if (defVal === undefined) return;
+    const box = el.closest(".slider-field, .field, .toggle-row");
+    const row = box && box.querySelector(`[data-default-row="${path}"]`);
+    if (!row) return;
+    let same = true;
+    if (el.dataset.cfgBool) {
+      same = isSameAsDefault(el.checked, defVal, "bool");
+    } else if (el.dataset.cfgNum) {
+      same = isSameAsDefault(el.value, defVal, "num");
+    } else {
+      same = isSameAsDefault(el.value, defVal, "str");
+    }
+    row.classList.toggle("hidden", same);
+  };
+
   function toggleField(path, labelKey, val, isMaster = false, descKey = "") {
     const { t, escapeHtml } = NP;
+    const defVal = getDefaultForPath(path);
+    let defHtml = "";
+    if (defVal !== undefined) {
+      const isDiff = !isSameAsDefault(Boolean(val), defVal, "bool");
+      const disp = defVal ? t("val_on") : t("val_off");
+      defHtml = renderDefaultHint(path, isDiff, disp);
+    }
     return `
       <div class="toggle-row ${isMaster ? "master-toggle" : ""}">
         <div class="toggle-label-stack">
@@ -14,6 +86,7 @@
             <button type="button" class="help-badge" data-help-key="${escapeHtml(path)}" title="?">?</button>
           </span>
           ${descKey ? `<div class="field-desc">${escapeHtml(t(descKey))}</div>` : ""}
+          ${defHtml}
         </div>
         <label class="switch">
           <input type="checkbox" data-cfg-bool="${escapeHtml(path)}" ${val ? "checked" : ""} />
@@ -41,6 +114,25 @@
       </div>`;
   }
 
+  // v1.9.44: floor (blocks price cuts) and ceiling (blocks price boosts)
+  // shown as one pair right under max boost/cut, each with its own switch.
+  function indoorLimitsBox(c) {
+    const { t, escapeHtml } = NP;
+    const floorOn = Boolean(c.price.min_indoor_guard_enabled);
+    const ceilOn = c.price.max_indoor_guard_enabled ?? true;
+    return `
+      <div class="sub-feature-box indoor-limits-box">
+        <div class="sub-feature-title">${escapeHtml(t("lbl_price_indoor_limits"))}</div>
+        <div class="field-desc">${escapeHtml(t("desc_price_indoor_limits"))}</div>
+        <div class="sub-feature-body">
+          ${toggleField("price.max_indoor_guard_enabled", "lbl_price_indoor_ceiling_guard", ceilOn, false)}
+          ${ceilOn ? `<div class="slider-stack">${sliderField("price.max_indoor_offset_c", "lbl_price_indoor_ceiling", c.price.max_indoor_offset_c ?? 0.5, 0.1, 3.0, 0.1, " °C", true)}</div>` : ""}
+          ${toggleField("price.min_indoor_guard_enabled", "lbl_price_indoor_guard", floorOn, false)}
+          ${floorOn ? `<div class="slider-stack">${sliderField("price.min_indoor_offset_c", "lbl_price_indoor_floor", c.price.min_indoor_offset_c ?? -0.5, -3.0, 1.0, 0.1, " °C", true)}</div>` : ""}
+        </div>
+      </div>`;
+  }
+
   function advSection(advId, innerHtml) {
     const { state, t, escapeHtml } = NP;
     const isOpen = Boolean(state.openAdvSections[advId]);
@@ -58,10 +150,16 @@
     const { t, escapeHtml } = NP;
     const minAttr = min !== null && min !== undefined ? ` min="${escapeHtml(min)}"` : "";
     const maxAttr = max !== null && max !== undefined ? ` max="${escapeHtml(max)}"` : "";
+    const defVal = getDefaultForPath(path);
+    const defHtml =
+      defVal !== undefined
+        ? renderDefaultHint(path, !isSameAsDefault(val ?? 0, defVal, "num"), String(defVal))
+        : "";
     return `
       <div class="field">
         <label>${escapeHtml(t(labelKey))}</label>
         <input type="number" step="${escapeHtml(step)}"${minAttr}${maxAttr} data-cfg-num="${escapeHtml(path)}" value="${escapeHtml(val ?? 0)}" />
+        ${defHtml}
       </div>`;
   }
 
@@ -72,6 +170,14 @@
     const pct = Math.max(0, Math.min(100, ((nVal - min) / Math.max(1e-6, max - min)) * 100));
     const sign = plusSign && nVal > 0 ? "+" : "";
     const disp = `${sign}${nVal.toFixed(digits)}${unit}`;
+    const defVal = getDefaultForPath(path);
+    let defHtml = "";
+    if (defVal !== undefined) {
+      const dNum = Number(defVal);
+      const dSign = plusSign && dNum > 0 ? "+" : "";
+      const dDisp = `${dSign}${dNum.toFixed(digits)}${unit}`;
+      defHtml = renderDefaultHint(path, !isSameAsDefault(nVal, dNum, "num"), dDisp);
+    }
     return `
       <div class="slider-field">
         <div class="slider-header">
@@ -83,8 +189,45 @@
                data-cfg-num="${escapeHtml(path)}" data-unit="${escapeHtml(unit)}"
                data-plus="${plusSign ? "1" : "0"}" data-digits="${digits}"
                style="--pct: ${pct.toFixed(1)}%;" />
+        ${defHtml}
       </div>`;
   }
+
+  // v1.9.42 (#2): min/max total offset are relative to base offset S1.
+  // Show the absolute range the pump actually gets, so -4 with base -2 is
+  // not read as "never below -4".
+  function totalOffsetRangeText(base, minRel, maxRel) {
+    const lo = Math.max(-10, base + minRel);
+    const hi = Math.min(10, base + maxRel);
+    const fmt = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`;
+    return NP.t("desc_total_off_range")
+      .replace("{base}", fmt(base))
+      .replace("{min}", fmt(lo))
+      .replace("{max}", fmt(hi));
+  }
+
+  function totalOffsetRange(c) {
+    const { escapeHtml } = NP;
+    const base = Number((c.pump_settings || {}).base_offset_s1 || 0);
+    const txt = totalOffsetRangeText(base, Number(c.safety.min_total_offset ?? -4), Number(c.safety.max_total_offset ?? 4));
+    return `<div class="field-desc" id="totalOffsetRange" data-base="${base}">${escapeHtml(txt)}</div>`;
+  }
+
+  // Live update while the min/max sliders are dragged (called from app.js).
+  NP.refreshTotalOffsetRange = function () {
+    const box = document.getElementById("totalOffsetRange");
+    if (!box) return;
+    const num = (path, dflt) => {
+      const el = document.querySelector(`[data-cfg-num="${path}"]`);
+      const v = el ? Number(el.value) : NaN;
+      return Number.isFinite(v) ? v : dflt;
+    };
+    box.textContent = totalOffsetRangeText(
+      Number(box.dataset.base || 0),
+      num("safety.min_total_offset", -4),
+      num("safety.max_total_offset", 4)
+    );
+  };
 
   function selectField(path, labelKey, val, options, descKey = "") {
     const { t, escapeHtml } = NP;
@@ -97,11 +240,19 @@
     const labelHtml = descKey
       ? `<span class="toggle-label-wrap"><label>${escapeHtml(t(labelKey))}</label><button type="button" class="help-badge" data-help-key="${escapeHtml(path)}" title="?">?</button></span>`
       : `<label>${escapeHtml(t(labelKey))}</label>`;
+    const defVal = getDefaultForPath(path);
+    let defHtml = "";
+    if (defVal !== undefined) {
+      const matchOpt = options.find(([ov]) => isSameAsDefault(ov, defVal, "str"));
+      const disp = matchOpt ? String(matchOpt[1]) : String(defVal);
+      defHtml = renderDefaultHint(path, !isSameAsDefault(val, defVal, "str"), disp);
+    }
     return `
       <div class="field">
         ${labelHtml}
         ${descKey ? `<div class="field-desc">${escapeHtml(t(descKey))}</div>` : ""}
         <select data-cfg-str="${escapeHtml(path)}">${optsHtml}</select>
+        ${defHtml}
       </div>`;
   }
 
@@ -164,9 +315,6 @@
       } else if (spec.series === "s_series" && prof.connection_type === "nibegw") {
         prof.connection_type = "modbus_tcp";
       }
-      if (!spec.supports_rmu40 && cfgObj.rmu40) {
-        cfgObj.rmu40.enabled = false;
-      }
     } else if (!["f_series", "s_series", "auto"].includes(prof.pump_series)) {
       prof.pump_series = "auto";
     }
@@ -190,11 +338,6 @@
     const boreholes = Math.max(1, Math.min(2, Number(prof.boreholes || 1)));
     const hasVent = ptype === "exhaust" || (ptype === "ground" && prof.has_flm);
     const hwStrategy = c.hotwater.strategy || "vv_ai";
-    const rmuEnabled =
-      Boolean(c.rmu40 && c.rmu40.enabled) &&
-      connType === "nibegw" &&
-      effSeries !== "s_series" &&
-      (!spec || spec.supports_rmu40 !== false);
     const extHwNote = spec && spec.integrated_hw === false ? t("lbl_ext_hw_opt") : "";
     // v1.9.11: prerequisite note for gated fields (Swedish/English, same
     // style as the other inline labels), and whether a field already has
@@ -240,12 +383,9 @@
       "pump_operating_mode": "Pump operating mode (Auto/Manual)",
       "degree_minutes_write": "Degree minutes (writable)",
       "fan_speed_mode": "Fan speed (select)",
-      "rmu40_sensor_s1": "Virtual RMU-40 S1",
-      "rmu40_sensor_s2": "Virtual RMU-40 S2",
-      "rmu40_sensor_s3": "Virtual RMU-40 S3",
-      "rmu40_sensor_s4": "Virtual RMU-40 S4",
       "degree_minutes": "Degree minutes (sensor)",
       "dm_start_heating": "Compressor start DM",
+      "dm_diff_start_additive": "Aux heater start diff DM",
       "supply_pump_speed": "GP1 heating medium pump %",
       "brine_pump_speed": "GP2 brine pump %",
       "compressor_state": "Compressor on/off EP14",
@@ -327,18 +467,20 @@
       ["writes", "max_supply_s1_write", withHint("max_supply_s1_write", "Max framledning S1"), true],
       ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme", req("valfri; läses, NibePilot stänger aldrig av den", "optional; read, NibePilot never turns it off")), true],
       ["writes", "fan_speed_mode", withHint("fan_speed_mode", "Fläktläge", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("fan_speed_mode")],
-      ["writes", "rmu40_sensor_s1", withHint("rmu40_sensor_s1", "Virtuell RMU-40 S1", req("kräver RMU-40 aktiverad", "requires RMU-40 enabled")), rmuEnabled || mapped("rmu40_sensor_s1")],
-      ["writes", "rmu40_sensor_s2", withHint("rmu40_sensor_s2", "Virtuell RMU-40 S2", req("kräver RMU-40 aktiverad + klimatsystem 2", "requires RMU-40 enabled + climate system 2")), (rmuEnabled && systemsCount >= 2) || mapped("rmu40_sensor_s2")],
-      ["writes", "rmu40_sensor_s3", withHint("rmu40_sensor_s3", "Virtuell RMU-40 S3", req("kräver RMU-40 aktiverad + klimatsystem 3", "requires RMU-40 enabled + climate system 3")), (rmuEnabled && systemsCount >= 3) || mapped("rmu40_sensor_s3")],
-      ["writes", "rmu40_sensor_s4", withHint("rmu40_sensor_s4", "Virtuell RMU-40 S4", req("kräver RMU-40 aktiverad + klimatsystem 4", "requires RMU-40 enabled + climate system 4")), (rmuEnabled && systemsCount >= 4) || mapped("rmu40_sensor_s4")],
 
       // Category 3: Pumps, Compressor & Runtime
       ["pumps", "degree_minutes", withHint("degree_minutes", "Gradminuter (givare)"), true],
       [
         "pumps",
         "dm_start_heating",
-        withHint("dm_start_heating", "Start kompressor GM", req("valfri · kräver on/off-kompressor", "optional · requires on/off compressor")),
-        cprType === "on_off" || Boolean((c.entities && c.entities.dm_start_heating || "").trim()),
+        withHint("dm_start_heating", "Start kompressor GM", req("valfri · kräver on/off-kompressor, snabbstart eller elpatronvakt", "optional · requires on/off compressor, fast start or heater guard")),
+        cprType === "on_off" || Boolean(c.safety && c.safety.heater_guard_enabled) || Boolean((c.entities && c.entities.dm_start_heating || "").trim()),
+      ],
+      [
+        "pumps",
+        "dm_diff_start_additive",
+        withHint("dm_diff_start_additive", "Startdifferens tillsats GM (48072)", req("valfri · kräver elpatronvakt + NibeGW", "optional · requires heater guard + NibeGW")),
+        (connType === "nibegw" && effSeries !== "s_series" && Boolean(c.safety && c.safety.heater_guard_enabled)) || mapped("dm_diff_start_additive"),
       ],
       ["pumps", "supply_pump_speed", withHint("supply_pump_speed", "GP1 Värmebärarpump %"), true],
       ["pumps", "brine_pump_speed", withHint("brine_pump_speed", "GP2 Köldbärarpump %", req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_pump_speed")],
@@ -377,13 +519,14 @@
       ["hw", "hotwater_charging", withHint("hotwater_charging", "BT6 Varmvatten Laddning", extHwNote), true],
       ["hw", "hotwater_demand_mode", withHint("hotwater_demand_mode", "Varmvattenläge"), true],
       ["hw", "hotwater_temp_lux", withHint("hotwater_temp_lux", "Tillfällig Lyx / Extra VV"), true],
-      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering", req("kräver VV-AI + NibeGW", "requires VV-AI + NibeGW")), hwStrategy === "vv_ai" && (connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim()))],
+      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering", req("NibeGW; behövs för VV-läge Stopp", "NibeGW; needed for hot water mode Stop")), connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim())],
       ["hw", "hw_stop_eco", withHint("hw_stop_eco", "VV Stopptemp Ekonomi", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_eco")],
       ["hw", "hw_stop_normal", withHint("hw_stop_normal", "VV Stopptemp Normal", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_normal")],
       ["hw", "hw_stop_lux", withHint("hw_stop_lux", "VV Stopptemp Lyx", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_lux")],
 
       // Category 5: Home Sensors (Indoor, Price, Weather, Air)
       ["home", "indoor_temp_s1", t("ent_indoor_s1"), true],
+      ["home", "indoor_target_s1", t("ent_indoor_target_s1"), true],
       ["home", "indoor_temp_s2", t("ent_indoor_s2"), systemsCount >= 2 || mapped("indoor_temp_s2")],
       ["home", "indoor_temp_s3", t("ent_indoor_s3"), systemsCount >= 3 || mapped("indoor_temp_s3")],
       ["home", "indoor_temp_s4", t("ent_indoor_s4"), systemsCount >= 4 || mapped("indoor_temp_s4")],
@@ -513,11 +656,9 @@
     "kräver on/off-kompressor": "requires on/off compressor",
     "kräver inverterkompressor": "requires inverter compressor",
     "kräver on/off-kompressor eller snabbstart": "requires on/off compressor or fast start",
-    "kräver RMU-40 aktiverad": "requires RMU-40 enabled",
-    "kräver RMU-40 aktiverad + klimatsystem 2": "requires RMU-40 enabled + climate system 2",
-    "kräver RMU-40 aktiverad + klimatsystem 3": "requires RMU-40 enabled + climate system 3",
-    "kräver RMU-40 aktiverad + klimatsystem 4": "requires RMU-40 enabled + climate system 4",
-    "kräver VV-AI + NibeGW": "requires VV-AI + NibeGW",
+    "kräver on/off-kompressor, snabbstart eller elpatronvakt": "requires on/off compressor, fast start or heater guard",
+    "kräver elpatronvakt + NibeGW": "requires heater guard + NibeGW",
+    "kräver NibeGW": "requires NibeGW",
     "kräver VV-AI": "requires VV-AI",
   };
 
@@ -658,9 +799,28 @@
           sliderField(`indoor.target_s${z}`, `lbl_target_s${z}`, c.indoor[`target_s${z}`] ?? 20.0, 16, 26, 0.1, " °C") +
           sliderField(`indoor.gain_s${z}`, `lbl_gain_s${z}`, c.indoor[`gain_s${z}`] ?? 2.0, 0.5, 5.0, 0.1, " K/°");
       }
+      const indEval = (state.evaluation && state.evaluation.indoor) || {};
+      const extTargetNote = (() => {
+        const extEid = String(((c.entities || {}).indoor_target_s1) || "").trim();
+        if (!extEid) return "";
+        const isEn = state.lang === "en";
+        if (indEval.target_s1_source === "ha" && indEval.effective_target_s1 !== undefined) {
+          return `<div class="field-desc" style="margin:-4px 0 8px;">${escapeHtml(
+            isEn
+              ? `Using HA target ${Number(indEval.effective_target_s1).toFixed(1)} °C (${extEid})`
+              : `Använder HA-mål ${Number(indEval.effective_target_s1).toFixed(1)} °C (${extEid})`
+          )}</div>`;
+        }
+        return `<div class="field-desc" style="margin:-4px 0 8px;">${escapeHtml(
+          isEn
+            ? `HA target (${extEid}) unavailable or outside 15–25 °C — using NibePilot value`
+            : `HA-mål (${extEid}) saknas eller utanför 15–25 °C — använder NibePilots värde`
+        )}</div>`;
+      })();
       indoorBody =
         `<div class="slider-stack">` +
         sliderField("indoor.target_s1", "lbl_target_s1", c.indoor.target_s1, 16, 26, 0.1, " °C", false, "desc_target_s1") +
+        extTargetNote +
         sliderField("indoor.gain_s1", "lbl_gain_s1", c.indoor.gain_s1, 0.5, 5.0, 0.1, " K/°", false, "desc_gain_s1") +
         extraZoneIndoor +
         `</div>` +
@@ -737,6 +897,7 @@
     // ----------------------------------------------------------------
     // 3. ELECTRICITY PRICE (1-Column Sliders + Floor Guard + Fast-Start DM)
     // ----------------------------------------------------------------
+    // fork 1.9.40.1: the pace selector (#74) is under Inomhus → Avancerad finjustering.
     let priceBody = collapsedHint();
     if (c.price.enabled) {
       const showArea = c.price.source !== "ha_sensor" && c.price.source !== "tibber_api";
@@ -785,6 +946,7 @@
         sliderField("price.max_cut_offset", "lbl_max_cut", c.price.max_cut_offset, 0, 5, 0.5, " K", false, "desc_max_cut") +
         sliderField("price.min_spread_sek", "lbl_min_spread", c.price.min_spread_sek, 0.05, 1.5, 0.05, " kr", false, "desc_min_spread") +
         `</div>` +
+        indoorLimitsBox(c) +
         subFeatureBox(
           "price.grid_tariff_enabled",
           "lbl_grid_tariff_en",
@@ -811,19 +973,22 @@
             `</div>`,
           "desc_peak_shaving"
         ) +
-        subFeatureBox(
-          "price.min_indoor_guard_enabled",
-          "lbl_price_indoor_guard",
-          c.price.min_indoor_guard_enabled,
-          sliderField("price.min_indoor_offset_c", "lbl_price_indoor_floor", c.price.min_indoor_offset_c ?? -0.5, -3.0, 1.0, 0.1, " °C", true),
-          "desc_price_indoor_guard"
-        ) +
         toggleField("price.include_vat", "lbl_inc_vat", c.price.include_vat, false) +
         advSection(
           "price_adv",
           `<div class="slider-stack">` +
             sliderField("price.window_hours", "lbl_window_h", c.price.window_hours, 4, 24, 1, " h") +
-            sliderField("price.window_hours_hw", "lbl_window_hw_h", c.price.window_hours_hw ?? 7, 2, 18, 1, " h") +
+            sliderField(
+              "price.window_hours_hw",
+              "lbl_window_hw_h",
+              c.price.window_hours_hw ?? 7,
+              2,
+              18,
+              1,
+              " h",
+              false,
+              pMode === "trading" && c.price.hourly_plan_enabled !== false ? "desc_window_hw_plan_active" : ""
+            ) +
             sliderField("price.extra_fee_sek_kwh", "lbl_extra_fee", c.price.extra_fee_sek_kwh, 0, 2.0, 0.05, " kr") +
             `</div>`
         );
@@ -856,6 +1021,7 @@
       `<div class="slider-stack">` +
       sliderField("safety.min_total_offset", "lbl_min_total_off", c.safety.min_total_offset, -10, 0, 0.5, " K") +
       sliderField("safety.max_total_offset", "lbl_max_total_off", c.safety.max_total_offset, 0, 10, 0.5, " K", true) +
+      totalOffsetRange(c) +
       selectField("safety.offset_step", "lbl_offset_step", c.safety.offset_step, [
         ["1.0", t("opt_step_1k")],
         ["0.5", t("opt_step_05k")],
@@ -863,7 +1029,18 @@
       sliderField("safety.min_write_interval_min", "lbl_write_int", c.safety.min_write_interval_min, 1, 30, 1, " min") +
       sliderField("safety.max_offset_change_per_write", "lbl_max_step_write", c.safety.max_offset_change_per_write || 1, 0.5, 4, 0.5, " K") +
       sliderField("safety.max_offset_kelvin_per_day", "lbl_max_kelvin_day", c.safety.max_offset_kelvin_per_day ?? 40, 8, 64, 2, " K", false, "desc_max_kelvin_day") +
-      `</div>`;
+      `</div>` +
+      toggleField("safety.heat_stop_alert_enabled", "lbl_heat_stop_alert_en", c.safety.heat_stop_alert_enabled !== false, false, "desc_heat_stop_alert") +
+      subFeatureBox(
+        "safety.write_notify_enabled",
+        "lbl_write_notify_en",
+        Boolean(c.safety.write_notify_enabled),
+        `<div class="field"><label>${escapeHtml(t("lbl_write_notify_target"))}</label>` +
+          `<div class="field-desc">${escapeHtml(t("desc_write_notify_target"))}</div>` +
+          `<input type="text" autocomplete="off" spellcheck="false" data-cfg-str="safety.write_notify_target" value="${escapeHtml(c.safety.write_notify_target || "")}" placeholder="notify.mobile_app_... / script...." /></div>` +
+          sliderField("safety.write_notify_max_per_hour", "lbl_write_notify_max", c.safety.write_notify_max_per_hour ?? 6, 1, 30, 1, " /h"),
+        "desc_write_notify"
+      );
     // fork 1.9.37.2: "Skydd mot dubbel styrning" and the Smart heater guard
     // (with its settings) are hidden. Their config values are kept as is.
 
@@ -997,7 +1174,7 @@
       toggleField("fan.enabled", "sec_fan_enable", c.fan.enabled, true) + fanBody;
 
     // ----------------------------------------------------------------
-    // 7. SYSTEM PROFILE + OPTIONAL VIRTUAL RMU-40
+    // 7. SYSTEM PROFILE
     // ----------------------------------------------------------------
     const hp = c.house_profile || {};
     const hpEl = document.getElementById("formHouseProfile");
@@ -1162,51 +1339,6 @@
       balanceTipNote +
       connProfileHint;
     if (connType === "myuplink" && NP.refreshMyuplinkCheck) NP.refreshMyuplinkCheck(effSeries);
-
-    const rmu = c.rmu40 || {};
-    const rmuEl = document.getElementById("formRmu40");
-    if (rmuEl) {
-      const rmuBlockedBySeries = effSeries === "s_series" || (modelSpec && modelSpec.supports_rmu40 === false);
-      const rmuBlockedByConn = connType !== "nibegw";
-      if (rmuBlockedBySeries || rmuBlockedByConn) {
-        const msgKey = rmuBlockedBySeries
-          ? "rmu_s_series_note"
-          : connType === "myuplink"
-          ? "myuplink_info_note"
-          : "rmu_conn_note";
-        rmuEl.innerHTML = `<div class="helper-note">ℹ️ ${escapeHtml(t(msgKey))}</div>`;
-      } else {
-        let rmuBody = collapsedHint();
-        if (rmu.enabled) {
-          const isUdp = rmu.mode === "nibegw_udp";
-          let rmuToggles = "";
-          let rmuPorts = "";
-          for (let z = 1; z <= systemsCount; z++) {
-            rmuToggles += toggleField(`rmu40.s${z}_enabled`, `lbl_rmu_s${z}`, Boolean(rmu[`s${z}_enabled`]));
-            rmuPorts += numField(`rmu40.udp_port_s${z}`, `lbl_rmu_port_s${z}`, rmu[`udp_port_s${z}`] ?? (9998 + z), "1", 1, 65535);
-          }
-          rmuBody =
-            `<div class="slider-stack">` +
-            selectField("rmu40.mode", "lbl_rmu_mode", rmu.mode || "ha_register", [
-              ["ha_register", t("opt_rmu_ha")],
-              ["nibegw_udp", t("opt_rmu_udp")],
-            ]) +
-            `</div>` +
-            rmuToggles +
-            (isUdp
-              ? `<div class="form-grid" style="margin-bottom: 10px;">
-                 <div class="field"><label>${escapeHtml(t("lbl_rmu_host"))}</label><input type="text" data-cfg-str="rmu40.nibegw_host" value="${escapeHtml(rmu.nibegw_host || "")}" placeholder="192.168.1.50" /></div>
-                 ${rmuPorts}
-               </div>`
-              : "") +
-            `<div class="slider-stack">` +
-            sliderField("rmu40.sensor_timeout_min", "lbl_rmu_timeout", rmu.sensor_timeout_min ?? 30, 5, 120, 5, " min") +
-            `</div>`;
-        }
-        rmuEl.innerHTML =
-          toggleField("rmu40.enabled", "lbl_rmu_enable", Boolean(rmu.enabled), true, "desc_rmu_enable") + rmuBody;
-      }
-    }
 
     // ----------------------------------------------------------------
     // 8. CATEGORIZED ENTITY MAPPING WITH LIVE STATUS PILLS

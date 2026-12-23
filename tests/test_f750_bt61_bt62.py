@@ -151,8 +151,11 @@ class TestF750UiCatalog(unittest.TestCase):
         """Every model/connection/key with a discovery override has a UI hint, and vice versa."""
         def keys(table):
             return {(m, c, k) for m, conns in table.items() for c, ks in conns.items() for k in ks}
-        self.assertEqual(keys(MODEL_REGISTER_HINTS), keys(_MODEL_DISCOVERY_OVERRIDES))
-        for model, conns in MODEL_REGISTER_HINTS.items():
+        # VVM S GP1 (upstream 1.9.50): discovery pattern is in ha_discovery.py.
+        upstream_only = {"f2050_vvm_s", "s2125_vvm_s"}
+        hints = {m: c for m, c in MODEL_REGISTER_HINTS.items() if m not in upstream_only}
+        self.assertEqual(keys(hints), keys(_MODEL_DISCOVERY_OVERRIDES))
+        for model, conns in hints.items():
             for conn, ks in conns.items():
                 for key, reg in ks.items():
                     with self.subTest(model=model, key=key):

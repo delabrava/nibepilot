@@ -30,6 +30,22 @@ from backend.ha_common import (  # noqa: F401
 )
 
 
+def _compressor_text_running(raw: str) -> bool:
+    """v1.9.43 (#49): read a compressor status text word by word.
+
+    The old substring test missed myUplink's "Operating" (F370) and also
+    took "Inactive" as running (it contains "active"). Words are matched
+    from their start, so "Running", "Start-up" and "Operating" count, but
+    "Stopping", "Inactive" and "Off" do not.
+    """
+    words = [w for w in re.split(r"[^a-z0-9åäö]+", str(raw or "").lower()) if w]
+    for w in words:
+        if w in ("on", "till", "igång"):
+            return True
+        if w.startswith(("run", "start", "operat", "activ", "kör")):
+            return True
+    return False
+
 def _entity_freshest_dt(state_item: Optional[Dict[str, Any]]) -> Optional[datetime]:
     if not isinstance(state_item, dict):
         return None
@@ -144,6 +160,36 @@ class TelemetryMixin:
             return eid, None, f"HTTP {hexc.code}"
         except Exception as exc:
             return eid, None, str(exc)
+
+    async def _live_last_reported(self, eid: str) -> Optional[datetime]:
+        """v1.9.43 (#78): the live ``last_reported`` of one entity.
+
+        ``GET /api/states/<id>`` serialises a cached copy of the state, and
+        HA updates ``last_reported`` in place without clearing that cache,
+        so an unchanged value keeps its old time there. A template reads the
+        State object itself. None when HA cannot answer (then the REST time
+        is used as before, so the check never gets weaker than 1.9.42).
+        """
+        if not re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", eid or ""):
+            return None
+        tpl = (
+            "{% set s = states." + eid + " %}"
+            "{{ (s.last_reported.isoformat() if s is not none and s.last_reported is defined else '') | tojson }}"
+        )
+        try:
+            raw = await self._http("POST", "/template", {"template": tpl})
+        except Exception as exc:
+            logger.debug("Could not read live last_reported for %s: %s", eid, exc)
+            return None
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        try:
+            dt_val = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if dt_val.tzinfo is None:
+            dt_val = dt_val.replace(tzinfo=timezone.utc)
+        return dt_val
 
     async def _entity_device_map(self) -> Dict[str, str]:
         """v1.9.38: entity_id -> device_id from HA's entity registry (read-only
@@ -311,6 +357,7 @@ class TelemetryMixin:
             "degree_minutes",
             "degree_minutes_write",
             "dm_start_heating",
+            "dm_diff_start_additive",
             "compressor_freq",
             "supply_pump_speed",
             "brine_pump_speed",
@@ -320,6 +367,7 @@ class TelemetryMixin:
             "curve_offset_s3",
             "curve_offset_s4",
             "indoor_temp_s1",
+            "indoor_target_s1",
             "indoor_temp_s2",
             "indoor_temp_s3",
             "indoor_temp_s4",
@@ -504,6 +552,14 @@ class TelemetryMixin:
                                 int(age_sec // 60),
                             )
                             continue
+                        # v1.9.43 (#78): HA's REST state keeps a cached
+                        # last_reported; a steady value (e.g. a median of room
+                        # sensors) looks frozen there although HA still gets
+                        # reports. Ask HA's template engine for the live one.
+                        live_dt = await self._live_last_reported(eid)
+                        if live_dt is not None and (now_utc - live_dt).total_seconds() <= stale_max_sec:
+                            logger.debug("Sensor %s unchanged for %d min but still reported (last_reported %s)", eid, int(age_sec // 60), live_dt.isoformat())
+                            continue
                         stale_mins = int(age_sec // 60)
                         stale_entities.append(f"{eid} ({stale_mins} min)")
                         # Reset frozen indoor sensor to None so indoor module falls back to 0.0
@@ -511,6 +567,19 @@ class TelemetryMixin:
                             tel[skey] = None
         if stale_entities:
             tel["_stale_entities"] = stale_entities
+        # v1.9.43 (#78): say in the log when a sensor is dropped as stale and
+        # when it comes back, once per change (it used to happen silently).
+        stale_now = {item.split(" (", 1)[0]: item for item in stale_entities}
+        stale_before = getattr(self, "_stale_logged", set())
+        for eid_s in sorted(set(stale_now) - stale_before):
+            logger.warning(
+                "Givare %s används inte (inaktuell eller ogiltig: %s); styrningen räknar utan den / sensor dropped as stale",
+                eid_s,
+                stale_now[eid_s],
+            )
+        for eid_s in sorted(stale_before - set(stale_now)):
+            logger.info("Givare %s används igen / sensor %s is fresh again", eid_s, eid_s)
+        self._stale_logged = set(stale_now)
 
         prio_eid = ent_map.get("priority_mode", "")
         tel["priority_mode"] = (
@@ -665,12 +734,14 @@ class TelemetryMixin:
             else ""
         )
         cpr_hz_val = float(tel.get("compressor_freq") or 0.0)
+        tel["compressor_state_running"] = None
         if raw_cpr_st and raw_cpr_st not in ("unknown", "unavailable", "none", "null"):
             num_st = _parse_float(raw_cpr_st)
             is_run = (
                 (num_st is not None and num_st in (1.0, 40.0, 60.0))
-                or any(w in raw_cpr_st for w in ("run", "on", "active", "start", "igång", "till"))
+                or _compressor_text_running(raw_cpr_st)
             )
+            tel["compressor_state_running"] = is_run
             tel["compressor_running"] = is_run
             tel["compressor_state_text"] = by_id[cpr_st_eid]["state"]
         elif cpr_hz_val > 5.0:

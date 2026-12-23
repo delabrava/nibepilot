@@ -41,7 +41,7 @@ Versionsnumret är originalets plus en fjärde siffra, till exempel `1.9.37.10`,
 
 ## Säkerhet
 
-Automatiken ändrar bara kurvjustering och varmvattenläge, högst 1 K per skrivning, och varje skrivning kontrolleras mot pumpen efteråt. Kurvlutning, stopptemperaturer, min/max framledning och gradminuter ändras aldrig automatiskt. Låt pumpen stå i driftläge **Auto** (meny 4.2). Ändras kurvjusteringen utanför tillägget medan det styr, pausar det i 6 timmar.
+Automatiken ändrar bara kurvjustering och varmvattenläge, högst 1 K per skrivning, och varje skrivning kontrolleras mot pumpen efteråt. Kurvlutning, stopptemperaturer, min/max framledning och gradminuter ändras aldrig automatiskt. Låt pumpen stå i driftläge **Auto** (meny 4.2). Ändras kurvjusteringen utanför tillägget medan det styr, pausar det i 45 minuter (eller tills värdet är tillbaka) och skickar en avisering i Home Assistant.
 
 ## Kom igång
 

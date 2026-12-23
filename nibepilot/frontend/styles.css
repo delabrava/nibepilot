@@ -403,10 +403,23 @@ details.decision-banner .decision-now {
   display: none;
 }
 
+.decision-copy {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
 .decision-summary {
-  font-size: 13.5px;
-  font-weight: 500;
+  font-size: 16px;
+  font-weight: 700;
   color: var(--text-main);
+  line-height: 1.35;
+}
+
+.decision-mode-note {
+  margin-left: 8px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
 .offset-formula {
@@ -1356,6 +1369,26 @@ details.card-collapse[open] > summary::after {
   background: transparent;
   border: none;
   padding: 2px 2px;
+}
+
+.sub-feature-title {
+  font-weight: 600;
+  padding: 2px 2px 0;
+}
+
+.indoor-limits-box > .field-desc {
+  padding: 0 2px;
+}
+
+.indoor-limits-box .toggle-row {
+  background: transparent;
+  border: none;
+  padding: 2px 2px;
+  margin-bottom: 4px;
+}
+
+.indoor-limits-box .slider-stack {
+  margin-bottom: 8px;
 }
 
 .sub-feature-body {
@@ -2917,14 +2950,24 @@ input[type="range"].apple-range::-moz-range-thumb {
   border: 1px solid rgba(255, 159, 10, 0.4);
 }
 
-/* v1.9.17: plain-language "what is happening now" line */
+/* v1.9.17 / v1.9.56: plain-language "what is happening now" lines */
 .decision-now {
   margin-top: 6px;
   font-size: 13.5px;
-  line-height: 1.45;
-  color: var(--text-muted);
+  line-height: 1.48;
+  color: var(--text-main);
 }
 .decision-now[hidden] { display: none; }
+.decision-now .decision-hw {
+  margin-top: 3px;
+}
+.decision-details {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+.decision-details[hidden] { display: none; }
 
 /* v1.9.17: S-series beta toggle */
 .s-beta-box {
@@ -3103,4 +3146,38 @@ input[type="range"].apple-range::-moz-range-thumb {
 #helpPopupEffectBox,
 #helpPopupTipBox {
   white-space: pre-line;
+}
+
+/* v1.9.49 (#72): per-field default value hint and reset button */
+.field-default-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.field-default-row.hidden {
+  display: none;
+}
+.field-default-text {
+  line-height: 1.3;
+}
+.field-reset-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.field-reset-btn:hover {
+  border-color: var(--accent);
+  background: rgba(10, 132, 255, 0.1);
 }

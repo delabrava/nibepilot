@@ -7,10 +7,11 @@ import csv
 import io
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -53,6 +54,35 @@ def _is_row_running(row: sqlite3.Row) -> Tuple[bool, bool]:
 # A defrost read again is the same one when its start (now minus the
 # counter) moved less than this; HA and NibeGW update with some delay.
 _DEFROST_SAME_START_TOL_SEC = 300.0
+_URL_RE = re.compile(r"(?:https?|wss?)://[^\s\"'<>]+", re.IGNORECASE)
+_BEARER_RE = re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
+_SECRET_KV_RE = re.compile(r"\b(token|api_key|apikey|password|secret)\s*([:=])\s*[^\s,;\"'`]+", re.IGNORECASE)
+
+
+def _scrub_decision_text(val: Any, redact_secrets: Optional[List[str]] = None) -> str:
+    """Strip URLs, bearer tokens, secret key/value pairs, and known credentials."""
+    if val is None:
+        return ""
+    s = str(val)
+    for sec in redact_secrets or ():
+        tok = sec.strip() if isinstance(sec, str) else ""
+        if len(tok) >= 4:
+            s = s.replace(tok, "[redacted]")
+    s = _URL_RE.sub("[url]", s)
+    s = _BEARER_RE.sub("Bearer [redacted]", s)
+    s = _SECRET_KV_RE.sub(r"\1\2[redacted]", s)
+    return s
+
+
+def _csv_safe_cell(text: str) -> str:
+    """Neutralize Excel/spreadsheet formula injection on untrusted text cells."""
+    if text and (
+        text[0] in ("=", "+", "-", "@", "\t", "\r")
+        or text.lstrip(" \t\r\n").startswith(("=", "+", "-", "@"))
+    ):
+        return "'" + text
+    return text
+
 
 def _safe_avg(vals: List[float], digits: int = 1) -> Optional[float]:
     return round(sum(vals) / len(vals), digits) if vals else None
@@ -1166,6 +1196,36 @@ class HistoryStore:
             "last_defrost_duration_s": float(last["duration_s"]),
         }
 
+    def outdoor_avg_24h(self, now_ts: Optional[float] = None) -> Optional[float]:
+        """v1.9.46 (#85): mean outdoor temperature over the last 24 h from telemetry.
+
+        Requires readings in at least 20 of the 24 one-hour buckets so a single
+        sample or a long outage can never let the heater guard rest on a stale mean.
+        """
+        end = time.time() if now_ts is None else float(now_ts)
+        start = end - 86400.0
+        with self._conn_ctx() as conn:
+            rows = conn.execute(
+                "SELECT ts, outdoor_temp FROM telemetry "
+                "WHERE ts >= ? AND ts <= ? AND outdoor_temp IS NOT NULL",
+                (start, end),
+            ).fetchall()
+        buckets: Dict[int, List[float]] = {}
+        for r in rows:
+            try:
+                ts = float(r["ts"])
+                temp = float(r["outdoor_temp"])
+            except (TypeError, ValueError):
+                continue
+            if not (math.isfinite(ts) and math.isfinite(temp)):
+                continue
+            b = min(23, max(0, int((ts - start) // 3600.0)))
+            buckets.setdefault(b, []).append(temp)
+        if len(buckets) < 20:
+            return None
+        hour_means = [sum(vals) / len(vals) for vals in buckets.values()]
+        return round(sum(hour_means) / len(hour_means), 2)
+
     def compressor_days(self, days: int = 15) -> List[Dict[str, Any]]:
         """Per-day deltas of the compressor counters, oldest first. A day's
         delta is its max minus the previous day's max (or its own min)."""
@@ -1313,6 +1373,38 @@ class HistoryStore:
             iso = local_dt(float(r["ts"]), tz_name).isoformat(timespec="seconds")
             row_vals = [iso] + ["" if r.get(c) is None else r.get(c) for c in cols[1:]]
             writer.writerow(row_vals)
+        return "\ufeff" + buf.getvalue()
+
+    def export_decisions_csv(
+        self,
+        hours: int = 168,
+        tz_name: Optional[str] = None,
+        redact_secrets: Optional[List[str]] = None,
+    ) -> str:
+        """Export decision_log entries within the last `hours` as Excel-safe CSV."""
+        hours_clamped = max(1, min(int(hours), 8760))
+        cutoff = time.time() - hours_clamped * 3600.0
+        with self._conn_ctx() as conn:
+            rows = conn.execute(
+                "SELECT ts, mode, category, msg_sv, msg_en FROM decision_log WHERE ts >= ? ORDER BY ts ASC, id ASC",
+                (cutoff,),
+            ).fetchall()
+        cols = ["time_local", "time_utc", "mode", "category", "msg_sv", "msg_en"]
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(cols)
+        for r in rows:
+            ts = float(r["ts"])
+            iso_local = local_dt(ts, tz_name).isoformat(timespec="seconds")
+            iso_utc = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="seconds")
+            writer.writerow([
+                iso_local,
+                iso_utc,
+                _csv_safe_cell(_scrub_decision_text(r["mode"], redact_secrets)),
+                _csv_safe_cell(_scrub_decision_text(r["category"], redact_secrets)),
+                _csv_safe_cell(_scrub_decision_text(r["msg_sv"], redact_secrets)),
+                _csv_safe_cell(_scrub_decision_text(r["msg_en"], redact_secrets)),
+            ])
         return "\ufeff" + buf.getvalue()
 
     def clear_logs(self, category: Optional[str] = None) -> int:

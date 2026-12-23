@@ -35,6 +35,7 @@ from backend.engine.ctl_common import (  # noqa: F401
 from backend.engine.ctl_hotwater import HotwaterMixin
 from backend.engine.ctl_diagnostics import DiagnosticsScheduleMixin
 from backend.engine.ctl_price import PriceSolarMixin
+from backend.entity_specs import can_control_hotwater
 
 
 _DRAFT_WINDOW_SEC = 1800.0
@@ -43,6 +44,33 @@ _DRAFT_SPIKE_JUMP_C = 1.5
 _DRAFT_RECOVERY_MARGIN_C = 0.2
 _DRAFT_EMERGENCY_BELOW_TARGET_C = 3.0
 _DRAFT_EMERGENCY_ABS_FLOOR_C = 10.0
+# v1.9.46 (#85): hysteresis and outdoor stop margin for the heater guard.
+HEATER_GUARD_HYSTERESIS_DM = 50.0
+HEATER_GUARD_STOP_MARGIN_C = 1.0
+
+
+def _finite_float(raw: Any) -> Optional[float]:
+    if isinstance(raw, bool) or raw is None:
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _resolve_effective_target_s1(config: Dict[str, Any], telemetry: Dict[str, Any]) -> Tuple[float, str, str]:
+    """v1.9.51 (#76): resolve climate system 1 target once per cycle without mutating config."""
+    cfg_target = float((config.get("indoor") or {}).get("target_s1", 21.0))
+    ext_eid = str((config.get("entities") or {}).get("indoor_target_s1") or "").strip()
+    if not ext_eid:
+        return cfg_target, "config", ""
+    raw = telemetry.get("indoor_target_s1")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        f_val = float(raw)
+        if math.isfinite(f_val) and 15.0 <= f_val <= 25.0:
+            return round(f_val, 2), "ha", ext_eid
+    return cfg_target, "config_fallback", ext_eid
 
 
 class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
@@ -55,9 +83,20 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         self._draft_history: Dict[int, List[Tuple[float, float]]] = {}
         self._draft_guard_state: Dict[int, Dict[str, Any]] = {}
         self._humidity_boost_until: float = 0.0
+        # v1.9.42 (#68): hot water comfort floor latch, emergency-lux latch and
+        # the hold/flip-flop guard for hot water mode changes.
+        self._hw_floor_latched = False
+        self._hw_emergency_latched = False
+        self._hw_mode_last: Optional[str] = None
+        self._hw_mode_since = 0.0
+        self._hw_mode_reversals: List[float] = []
+        self._hw_mode_last_dir = 0
         self._solar_active = False
         self._solar_above_since: Optional[float] = None
         self._solar_below_since: Optional[float] = None
+        # v1.9.46 (#85): heater guard hysteresis latch & ongoing boost memory.
+        self._heater_guard_latched: bool = False
+        self._heater_guard_prev_boost: bool = False
         # P3-12 (review, v1.9.13) + v1.9.29: a ControlEngine without data_dir
         # and without NIBEPILOT_DATA_DIR isolates VV-AI into a fresh temp dir
         # so independent test runs never share /tmp/nibepilot_demo. When
@@ -106,32 +145,49 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         op_mode = str(config.get("operation_mode", "simulation"))
         self.governor.persist = op_mode == "active"
         if op_mode != self._gov_mode:
+            if op_mode == "active" and self._gov_mode is not None:
+                self.governor.reload()
             self.governor.resync()
+            self._heater_guard_latched = False
+            self._heater_guard_prev_boost = False
             self._gov_mode = op_mode
         starts_sig = telemetry.get("_compressor_starts") if isinstance(telemetry.get("_compressor_starts"), dict) else {}
         self._damping_active = self.governor.update_damping(starts_sig, rules, now)
         self._indoor_window_sec = float(rules.get("indoor_avg_min", 15.0)) * 60.0
-        prepared_slots = self._prepare_price_slots(config, price_slots)
-        away_state = self._eval_away_state(config, telemetry, now)
-        indoor_res = self._eval_indoor(config, telemetry, now, away_state=away_state)
-        weather_res = self._eval_weather(config, telemetry, weather_forecast, now)
+        eff_target_s1, target_s1_src, target_s1_eid = _resolve_effective_target_s1(config, telemetry)
+        if target_s1_src == "ha":
+            eval_cfg = {**config, "indoor": {**(config.get("indoor") or {}), "target_s1": eff_target_s1}}
+        else:
+            eval_cfg = config
+        # fork: the simulated modules use the same effective target.
+        sim_cfg = {**full_config, "indoor": eval_cfg.get("indoor") or {}}
+        prepared_slots = self._prepare_price_slots(eval_cfg, price_slots)
+        away_state = self._eval_away_state(eval_cfg, telemetry, now)
+        indoor_res = self._eval_indoor(eval_cfg, telemetry, now, away_state=away_state)
+        indoor_res["target_s1_source"] = target_s1_src
+        indoor_res["target_s1_entity"] = target_s1_eid
+        indoor_res["effective_target_s1"] = round(eff_target_s1, 2)
+        # v1.9.44: the price ceiling reads the same indoor value the indoor
+        # control used (averaged, held by the airing guard).
+        self._eff_indoor_s1 = indoor_res.get("effective_indoor_temp_s1")
+        weather_res = self._eval_weather(eval_cfg, telemetry, weather_forecast, now)
         weather_sim = (
-            self._eval_weather(full_config, telemetry, weather_forecast, now) if "weather" in sims else None
+            self._eval_weather(sim_cfg, telemetry, weather_forecast, now) if "weather" in sims else None
         )
         # The simulated price runs first: it is the only call that does the
         # full price evaluation, as it would in real control.
-        price_sim = self._eval_price(full_config, telemetry, prepared_slots, now) if "price" in sims else None
-        price_res = self._eval_price(config, telemetry, prepared_slots, now)
-        solar_res = self._eval_solar(config, telemetry, now)
+        price_sim = self._eval_price(sim_cfg, telemetry, prepared_slots, now) if "price" in sims else None
+        price_res = self._eval_price(eval_cfg, telemetry, prepared_slots, now)
+        solar_res = self._eval_solar(eval_cfg, telemetry, now)
         combined = self._combine_and_guard(
-            config, telemetry, indoor_res, weather_res, price_res, now, solar_res, away_state=away_state
+            eval_cfg, telemetry, indoor_res, weather_res, price_res, now, solar_res, away_state=away_state
         )
 
         vv_ai_res = self.vv_ai.build_plan_and_evaluate(
-            config.get("hotwater", {}), telemetry, prepared_slots, now
+            eval_cfg.get("hotwater", {}), telemetry, prepared_slots, now
         )
         hotwater_res = self._eval_hotwater(
-            config,
+            eval_cfg,
             telemetry,
             price_res,
             vv_ai_res,
@@ -140,19 +196,26 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             away_state=away_state,
             prepared_slots=prepared_slots,
         )
-        fan_res = self._eval_fan(config, telemetry, now)
-        rmu40_res = self._eval_rmu40(config, telemetry)
-        diagnostics = self._eval_diagnostics(config, telemetry)
+        fan_res = self._eval_fan(eval_cfg, telemetry, now)
+        diagnostics = self._eval_diagnostics(eval_cfg, telemetry)
         schedule = self._build_schedule(
-            config, telemetry, weather_forecast, prepared_slots, indoor_res, vv_ai_res, now,
-            sim_config=full_config if sims else None,
+            eval_cfg, telemetry, weather_forecast, prepared_slots, indoor_res, vv_ai_res, now,
+            sim_config=sim_cfg if sims else None,
         )
+
+        hw_ctrl = can_control_hotwater(eval_cfg)
+        hotwater_res["controllable"] = hw_ctrl
 
         reasons_sv: List[str] = []
         reasons_en: List[str] = []
         # The summary says what really controls the pump, so simulated parts
         # (offset 0, no reason) add nothing to it.
         for part in (indoor_res, weather_res, price_res, solar_res, away_state, combined, hotwater_res, fan_res):
+            if part is hotwater_res and not hw_ctrl:
+                if part.get("enabled"):
+                    reasons_sv.append("Varmvatten: styrs av pumpen")
+                    reasons_en.append("Hot water: controlled by the pump")
+                continue
             if part.get("reason_sv"):
                 reasons_sv.append(part["reason_sv"])
             if part.get("reason_en"):
@@ -181,7 +244,6 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "hotwater": hotwater_res,
             "vv_ai": vv_ai_res,
             "fan": fan_res,
-            "rmu40": rmu40_res,
             "diagnostics": diagnostics,
             "schedule": schedule,
             "summary_sv": " • ".join(reasons_sv) if reasons_sv else "Normal drift utan kurvjustering.",
@@ -561,6 +623,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "target_s2": round(target_s2, 2),
             "target_s3": round(target_s3, 2),
             "target_s4": round(target_s4, 2),
+            "deadband_c": deadband,
             "deviation_pct": dev_pct,
             "offset_s1": round(offset_s1, 2),
             "offset_s2": round(offset_s2, 2),
@@ -710,6 +773,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "forecast_temp_calibrated": round(float(f_temp), 1) if f_temp is not None else None,
             "forecast_wind": round(horizon_wind, 1),
             "forecast_solar_wm2": round(avg_solar, 0),
+            "lookahead_hours": max(1, int(cfg.get("lookahead_hours", 6))),
             "reason_sv": ", ".join(notes_sv),
             "reason_en": ", ".join(notes_en),
         }
@@ -770,6 +834,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         pre_guard = {"p": p_off, "w": w_off, 1: in_s1_off, 2: in_s2_off, 3: in_s3_off, 4: in_s4_off}
         guard_sv = ""
         guard_en = ""
+        guard_rules: List[str] = []
         solar = solar_res if solar_res is not None else {}
         heater_blocks_solar = False
 
@@ -778,19 +843,127 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         stop_heat_c = float(ps.get("stop_heating_outdoor_c", 17.0))
         heating_stopped_by_outdoor = outdoor is not None and float(outdoor) >= stop_heat_c
 
-        if saf.get("heater_guard_enabled", False):
+        heater_guard_info: Dict[str, Any] = {
+            "enabled": False,
+            "resting": False,
+            "start_dm": None,
+            "start_source": "config",
+            "margin_dm": None,
+            "floor_dm": None,
+            "release_dm": None,
+            "pump_start_dm": None,
+            "summary_sv": "",
+            "summary_en": "",
+        }
+        if not saf.get("heater_guard_enabled", False):
+            self._heater_guard_latched = False
+            self._heater_guard_prev_boost = False
+        else:
             dm = _measured_degree_minutes(tel)
             heater_kw = float(tel.get("heater_power") or 0.0)
             allow_below = float(saf.get("allow_heater_below_outdoor_c", -20.0))
             indoor_drop_limit = float(saf.get("heater_guard_indoor_drop_c", 1.0))
-            dm_floor = float(saf.get("heater_start_dm", -400.0)) + float(saf.get("heater_margin_dm", 90.0))
+            margin_dm = float(saf.get("heater_margin_dm", 90.0))
+            cfg_start_dm = float(saf.get("heater_start_dm", -400.0))
+            use_pump_start = bool(saf.get("heater_start_from_pump", True))
+
+            # v1.9.46 (#85): read addition start = 47206 - 48072 when both are
+            # present and reasonable (F-series NibeGW). Otherwise keep config.
+            raw_47206 = _finite_float(tel.get("dm_start_heating"))
+            raw_48072 = _finite_float(tel.get("dm_diff_start_additive"))
+            pump_start_dm: Optional[float] = None
+            if (
+                raw_47206 is not None
+                and raw_48072 is not None
+                and -1000.0 <= raw_47206 <= 0.0
+                and 10.0 <= raw_48072 <= 2000.0
+            ):
+                cand_start = raw_47206 - raw_48072
+                if -3000.0 <= cand_start <= -20.0:
+                    pump_start_dm = round(cand_start, 1)
+
+            if use_pump_start and pump_start_dm is not None:
+                eff_start_dm = pump_start_dm
+                start_source = "pump"
+            else:
+                eff_start_dm = cfg_start_dm
+                start_source = "config"
+
+            dm_floor = eff_start_dm + margin_dm
+            dm_release = dm_floor + HEATER_GUARD_HYSTERESIS_DM
             block_drop = bool(saf.get("heater_guard_block_price_drop", True))
             no_drop_below = float(saf.get("heater_guard_no_drop_below_c", -5.0))
 
-            near_heater = (dm is not None and float(dm) <= dm_floor) or heater_kw > 0.1
-            too_cold_for_drop = outdoor is not None and float(outdoor) <= no_drop_below
+            # Only the pump's actually read 47376 value may rest the guard —
+            # never the default from pump_settings — and only when both current
+            # outdoor temp and 24 h mean sit >= 1 C above it.
+            stop_add_pump = _finite_float(tel.get("stop_additive_outdoor_c"))
+            outdoor_f = _finite_float(outdoor)
+            outdoor_avg_24h = _finite_float(tel.get("_outdoor_avg_24h"))
+            pump_blocks_additive = (
+                heater_kw <= 0.1
+                and stop_add_pump is not None
+                and -30.0 <= stop_add_pump <= 30.0
+                and outdoor_f is not None
+                and outdoor_avg_24h is not None
+                and outdoor_f >= stop_add_pump + HEATER_GUARD_STOP_MARGIN_C
+                and outdoor_avg_24h >= stop_add_pump + HEATER_GUARD_STOP_MARGIN_C
+            )
+
+            if dm is None or pump_blocks_additive:
+                self._heater_guard_latched = False
+            elif float(dm) <= dm_floor:
+                self._heater_guard_latched = True
+            elif float(dm) > dm_release:
+                self._heater_guard_latched = False
+
+            near_heater = (not pump_blocks_additive and self._heater_guard_latched) or heater_kw > 0.1
+            in_buffer_zone = (
+                not near_heater
+                and not pump_blocks_additive
+                and dm is not None
+                and dm_floor < float(dm) <= dm_release
+            )
+            too_cold_for_drop = outdoor_f is not None and outdoor_f <= no_drop_below
             # Surplus electricity is still a poor reason to pull in the immersion heater.
             heater_blocks_solar = near_heater
+
+            if pump_blocks_additive:
+                hg_sum_sv = (
+                    f"Elpatronvakt vilar: ute {outdoor_f:.1f} °C (24h {outdoor_avg_24h:.1f} °C), "
+                    f"pumpen spärrar tillsats över {stop_add_pump:.1f} °C"
+                )
+                hg_sum_en = (
+                    f"Heater guard resting: outdoor {outdoor_f:.1f} °C (24h {outdoor_avg_24h:.1f} °C), "
+                    f"pump blocks addition above {stop_add_pump:.1f} °C"
+                )
+            else:
+                src_sv = "från pumpen" if start_source == "pump" else "inställt"
+                src_en = "from pump" if start_source == "pump" else "configured"
+                hg_sum_sv = (
+                    f"Elpatronvakt: spärr vid GM {dm_floor:.0f} "
+                    f"(tillsats {eff_start_dm:.0f} {src_sv} + marginal {margin_dm:.0f})"
+                )
+                hg_sum_en = (
+                    f"Heater guard: blocks at DM {dm_floor:.0f} "
+                    f"(addition {eff_start_dm:.0f} {src_en} + margin {margin_dm:.0f})"
+                )
+            heater_guard_info = {
+                "enabled": True,
+                "resting": bool(pump_blocks_additive),
+                "latched": bool(self._heater_guard_latched),
+                "buffer_zone": bool(in_buffer_zone),
+                "start_dm": eff_start_dm,
+                "start_source": start_source,
+                "pump_start_dm": pump_start_dm,
+                "margin_dm": margin_dm,
+                "floor_dm": dm_floor,
+                "release_dm": dm_release,
+                "stop_additive_outdoor_c": stop_add_pump,
+                "outdoor_avg_24h": outdoor_avg_24h,
+                "summary_sv": hg_sum_sv,
+                "summary_en": hg_sum_en,
+            }
 
             in_temp_s1 = (
                 indoor_res.get("effective_indoor_temp_s1")
@@ -801,7 +974,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             has_indoor_guard = bool(indoor_res.get("enabled")) and in_temp_s1 is not None and target_s1 is not None
             indoor_drop_c = (float(target_s1) - float(in_temp_s1)) if has_indoor_guard else None
             indoor_needs_heater = indoor_drop_c is not None and indoor_drop_c >= indoor_drop_limit - 1e-6
-            outdoor_allows_heater = (not has_indoor_guard) and (outdoor is not None and float(outdoor) <= allow_below)
+            outdoor_allows_heater = (not has_indoor_guard) and (outdoor_f is not None and outdoor_f <= allow_below)
             allow_indoor_near_heater = indoor_needs_heater or outdoor_allows_heater
 
             if heater_kw > 0.1 and dm is not None and float(dm) <= dm_floor:
@@ -818,20 +991,36 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             guard_notes_en: List[str] = []
 
             # Rule A: dampen speculative price boosts in deep cold before near_heater is reached.
-            if not near_heater and outdoor is not None and float(outdoor) < no_drop_below and p_off > 0:
-                boost_damp = max(0.0, 1.0 - (no_drop_below - float(outdoor)) * 0.12)
+            if not near_heater and outdoor_f is not None and outdoor_f < no_drop_below and p_off > 0:
+                boost_damp = max(0.0, 1.0 - (no_drop_below - outdoor_f) * 0.12)
                 damped_p = round(p_off * boost_damp, 2)
                 if damped_p < p_off - 0.01:
                     guard_active = True
                     p_off = damped_p
-                    guard_notes_sv.append(f"ute {float(outdoor):.1f} °C → dämpar prishöjning till {p_off:+.1f} K")
-                    guard_notes_en.append(f"outdoor {float(outdoor):.1f} °C → damping price boost to {p_off:+.1f} K")
+                    guard_rules.append("boost_damped")
+                    guard_notes_sv.append(f"ute {outdoor_f:.1f} °C → dämpar prishöjning till {p_off:+.1f} K")
+                    guard_notes_en.append(f"outdoor {outdoor_f:.1f} °C → damping price boost to {p_off:+.1f} K")
+
+            # Buffer zone (2c): block a NEW price/weather boost without reverting
+            # an ongoing boost until dm_floor is actually reached.
+            if in_buffer_zone and (p_off > 0 or w_off > 0) and not self._heater_guard_prev_boost:
+                guard_active = True
+                p_off = min(0.0, p_off)
+                w_off = min(0.0, w_off)
+                guard_rules.append("buffer")
+                guard_notes_sv.append(
+                    f"GM {float(dm):.0f} i mellanzon ({dm_floor:.0f}..{dm_release:.0f}) → ingen ny pris-/väderhöjning"
+                )
+                guard_notes_en.append(
+                    f"DM {float(dm):.0f} in buffer zone ({dm_floor:.0f}..{dm_release:.0f}) → no new price/weather boost"
+                )
 
             # Rule B: always block speculative price/weather boosts near aux heater regardless of outdoor temp.
             if near_heater and (p_off > 0 or w_off > 0):
                 guard_active = True
                 p_off = min(0.0, p_off)
                 w_off = min(0.0, w_off)
+                guard_rules.append("boost_blocked")
                 guard_notes_sv.append(f"{near_sv} → spärrar pris-/väderhöjning")
                 guard_notes_en.append(f"{near_en} → blocking price/weather boost")
 
@@ -853,6 +1042,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 if held_any:
                     indoor_guard_held = True
                     guard_active = True
+                    guard_rules.append("indoor_held")
                     if has_indoor_guard:
                         guard_notes_sv.append(
                             f"{near_sv} → håller tillbaka inne-höjning ({float(in_temp_s1):.1f} °C inom {indoor_drop_limit:.1f} °C från mål {float(target_s1):.1f} °C)"
@@ -864,16 +1054,20 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                         guard_notes_sv.append(f"{near_sv} → håller tillbaka inne-höjning")
                         guard_notes_en.append(f"{near_en} → holding indoor boost")
 
-            # Rule D: block price cuts when cold or near aux heater.
+            # Rule D: block price cuts when cold or near aux heater (never from buffer zone alone).
             if block_drop and (near_heater or too_cold_for_drop) and p_off < 0:
                 guard_active = True
                 p_off = 0.0
                 if too_cold_for_drop and not near_heater:
-                    guard_notes_sv.append(f"ute {float(outdoor):.1f} °C ≤ {no_drop_below:.0f} °C → spärrar prissänkning")
-                    guard_notes_en.append(f"outdoor {float(outdoor):.1f} °C ≤ {no_drop_below:.0f} °C → blocking price cut")
+                    guard_rules.append("cut_blocked_cold")
+                    guard_notes_sv.append(f"ute {outdoor_f:.1f} °C ≤ {no_drop_below:.0f} °C → spärrar prissänkning")
+                    guard_notes_en.append(f"outdoor {outdoor_f:.1f} °C ≤ {no_drop_below:.0f} °C → blocking price cut")
                 else:
+                    guard_rules.append("cut_blocked_heater")
                     guard_notes_sv.append(f"{near_sv} → pausar prissänkning")
                     guard_notes_en.append(f"{near_en} → pausing price cut")
+
+            self._heater_guard_prev_boost = (p_off > 0 or w_off > 0)
 
             guard_changed = (p_off, w_off, in_s1_off, in_s2_off, in_s3_off, in_s4_off) != (
                 pre_guard["p"], pre_guard["w"], pre_guard[1], pre_guard[2], pre_guard[3], pre_guard[4]
@@ -882,6 +1076,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             # Rule E: keep visibility active whenever the aux heater is running.
             if heater_kw > 0.1 and not guard_active:
                 guard_active = True
+                guard_rules.append("watching")
                 guard_notes_sv.append(f"{near_sv} → bevakar (extra kurvhöjning spärrad)")
                 guard_notes_en.append(f"{near_en} → guarding (extra boost blocked)")
 
@@ -990,6 +1185,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         tz_gov = config.get("location", {}).get("time_zone")
         indoor_cfg = config.get("indoor", {}) or {}
         gov_status: Dict[str, Any] = {}
+        gov_left_min: Dict[str, Any] = {}
+        gov_waiting: Dict[str, Any] = {}
         gov_notes_sv: List[str] = []
         gov_notes_en: List[str] = []
 
@@ -1051,12 +1248,16 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 sys_idx, raw, base, cur_f, z_step, eval_now, rules, sig, safety_guard or cold_house, tz_gov
             )
             gov_status[f"s{sys_idx}"] = res["status"]
+            gov_left_min[f"s{sys_idx}"] = res.get("left_min")
+            gov_waiting[f"s{sys_idx}"] = res.get("waiting")
             if res.get("reason_sv"):
                 gov_notes_sv.append(res["reason_sv"])
                 gov_notes_en.append(res["reason_en"])
             return float(res["value"])
 
-        raw_s1 = _clamp(base_s1 + in_s1_off + w_off + p_off + away_curve_adj + peak_curve_adj, min_off, max_off)
+        sum_s1 = base_s1 + in_s1_off + w_off + p_off + away_curve_adj + peak_curve_adj
+        limited_s1 = "min" if sum_s1 < min_off - 1e-6 else ("max" if sum_s1 > max_off + 1e-6 else "")
+        raw_s1 = _clamp(sum_s1, min_off, max_off)
         final_s1 = _hysteresis(1, raw_s1, base_s1, in_s1_off, min_off, max_off)
 
         min_rel = float(saf.get("min_total_offset", -4.0))
@@ -1124,6 +1325,16 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "away_preheat_active": bool(away_state.get("preheat_active", False)),
             "heater_guard_active": guard_active,
             "heater_guard_indoor_blocked": indoor_guard_held,
+            "heater_guard": heater_guard_info,
+            "guard_rules": guard_rules,
+            "away_curve_adj": round(away_curve_adj, 2),
+            "peak_curve_adj": round(peak_curve_adj, 2),
+            "peak_limit_kw": float(pr_cfg.get("peak_limit_kw", 6.0)),
+            "price_applied": round(p_off, 2),
+            "weather_applied": round(w_off, 2),
+            "indoor_applied_s1": round(in_s1_off, 2),
+            "limited": limited_s1,
+            "systems": systems,
             "peak_shaving_active": peak_shaving_active,
             "solar_active": solar_active,
             "solar_hw_lift": solar_hw_lift,
@@ -1140,6 +1351,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "other_house_kw": round(max(0.0, float(house_kw) - float(pump_kw)), 2) if (house_kw is not None and pump_kw is not None) else None,
             "dm_override": dm_override_final,
             "governor_status": gov_status,
+            "governor_left_min": gov_left_min.get("s1"),
+            "governor_waiting": gov_waiting.get("s1"),
             "governor_note_sv": " • ".join(gov_notes_sv),
             "governor_note_en": " • ".join(gov_notes_en),
             "reason_sv": " • ".join(x for x in (guard_sv, " • ".join(gov_notes_sv)) if x),

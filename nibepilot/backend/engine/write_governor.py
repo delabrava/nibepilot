@@ -325,22 +325,29 @@ class OffsetGovernor:
 
     def __init__(self, data_dir: Optional[str] = None) -> None:
         self._path: Optional[Path] = Path(data_dir) / self.STATE_FILE if data_dir else None
+        # Only Skarp drift persists state; simulation and pause evaluate
+        # without writing, so their targets must not survive into control.
+        self.persist = True
+        self._load()
+
+    def _reset_state(self) -> None:
         self.systems: Dict[str, Dict[str, Any]] = {}
         self.damping_until: float = 0.0
         self.counters: Dict[str, Any] = {"day": "", "changes": {}, "kelvin": {}, "skipped": {}, "gate": {}, "reversals": 0, "unexplained": 0}
         self._last_gate: Optional[Tuple[str, Optional[float]]] = None
         self.events: List[Dict[str, Any]] = []
-        # Only Skarp drift persists state; simulation and pause evaluate
-        # without writing, so their targets must not survive into control.
-        self.persist = True
         # Systems re-synced to the pump's real offset in this process
         # (restart failsafe, mode change, foreign change, cap fallback).
         self._synced: set = set()
         self._last_skip: Dict[str, Tuple[str, float]] = {}
+
+    def reload(self) -> None:
+        """Reload persisted state from disk starting from an empty state."""
         self._load()
 
     # -- persistence ---------------------------------------------------
     def _load(self) -> None:
+        self._reset_state()
         if not self._path or not self._path.is_file():
             return
         try:
@@ -391,6 +398,7 @@ class OffsetGovernor:
         if self.counters.get("day") != day:
             self.counters = {"day": day, "changes": {}, "kelvin": {}, "skipped": {}, "gate": {}, "reversals": 0, "unexplained": 0}
             self._last_gate = None
+            self._last_skip = {}
 
     def _count(self, group: str, key: str) -> None:
         bucket = self.counters.setdefault(group, {})
@@ -423,6 +431,7 @@ class OffsetGovernor:
     def resync(self) -> None:
         """Next decision per system starts from the pump's real offset."""
         self._synced = set()
+        self._last_skip = {}
 
     def sync(self, sys_idx: int, value: Optional[float], now_ts: float) -> None:
         """The pump was set outside the governor (cap fallback, foreign
@@ -432,6 +441,7 @@ class OffsetGovernor:
             return
         st.update(target=float(value), since=float(now_ts))
         self._synced.add(f"s{sys_idx}")
+        self._last_skip = {}
         self._save()
 
     def clear_gate(self) -> None:
@@ -482,7 +492,15 @@ class OffsetGovernor:
             st["target"] = _round_step(float(current), step)
         self._synced.add(key)
         target = float(st["target"])
-        out: Dict[str, Any] = {"value": target, "status": "steady", "reason_sv": "", "reason_en": "", "trip": None}
+        out: Dict[str, Any] = {
+            "value": target,
+            "status": "steady",
+            "reason_sv": "",
+            "reason_en": "",
+            "trip": None,
+            "left_min": None,
+            "waiting": None,
+        }
 
         # A base offset changed by the user is a planned change of its own.
         base_changed = abs(float(st.get("base", base)) - base) > 0.05
@@ -494,8 +512,11 @@ class OffsetGovernor:
             # The freeze holds the base offset: follow the new base, keep the freeze.
             st["frozen_value"] = float(_round_step(base, step))
             st.update(target=st["frozen_value"], since=now_ts)
+            self._last_skip.pop(key, None)
             self._save()
             out = {"value": st["frozen_value"], "status": "frozen", "trip": None,
+                   "left_min": max(1, int(round(max(0.0, (float(st["frozen_until"]) - now_ts) / 60.0)))),
+                   "waiting": cand if cand != st["frozen_value"] else None,
                    "reason_sv": f"Pendlingsvakt: S{sys_idx} följer ny grundförskjutning {st['frozen_value']:+g} K",
                    "reason_en": f"Hunting guard: S{sys_idx} follows the new base offset {st['frozen_value']:+g} K"}
             return out
@@ -508,6 +529,8 @@ class OffsetGovernor:
             fv = st.get("frozen_value")
             out.update(value=float(fv) if fv is not None else target, status="frozen")
             left = max(0.0, (float(st["frozen_until"]) - now_ts) / 60.0)
+            out["left_min"] = max(1, int(round(left)))
+            out["waiting"] = cand if cand != out["value"] else None
             out["reason_sv"] = f"Pendlingsvakt: S{sys_idx} hålls på {out['value']:+g} K i {left:.0f} min till"
             out["reason_en"] = f"Hunting guard: S{sys_idx} held at {out['value']:+g} K for {left:.0f} more min"
             if cand != out["value"]:
@@ -518,6 +541,7 @@ class OffsetGovernor:
             if cand != target:
                 self._skip(key, "deadband", cand)
                 out["status"] = "deadband"
+                out["waiting"] = cand
             return out
 
         hold_s = float(rules.get("hold_min", 60.0)) * 60.0
@@ -525,6 +549,8 @@ class OffsetGovernor:
         if not urgent and since > 0 and (now_ts - since) < hold_s:
             left = (hold_s - (now_ts - since)) / 60.0
             out["status"] = "hold"
+            out["left_min"] = max(1, int(round(left)))
+            out["waiting"] = cand
             out["reason_sv"] = f"Hålltid: nästa ändring av S{sys_idx} tidigast om {left:.0f} min ({cand:+g} K väntar)"
             out["reason_en"] = f"Hold time: next change of S{sys_idx} in {left:.0f} min at the earliest ({cand:+g} K waiting)"
             self._skip(key, "hold", cand)
@@ -603,6 +629,7 @@ class OffsetGovernor:
         if not urgent and unexplained > int(rules.get("hunting_max_reversals", 4)):
             stable = float(base)
             st.update(target=stable, since=now_ts, frozen_until=now_ts + window_s, frozen_value=stable)
+            self._last_skip.pop(key, None)
             trip = {
                 "system": sys_idx,
                 "value": stable,
@@ -613,7 +640,13 @@ class OffsetGovernor:
             self.events.append(trip)
             self._count("skipped", "hunting")
             self._save()
-            out.update(value=stable, status="hunting", trip=trip)
+            out.update(
+                value=stable,
+                status="hunting",
+                trip=trip,
+                left_min=max(1, int(round(window_s / 60.0))),
+                waiting=cand,
+            )
             out["reason_sv"] = (
                 f"Pendlingsvakt: {unexplained} riktningsbyten utan ändrat skäl på {window_s / 3600:.0f} h → "
                 f"S{sys_idx} fryst på {stable:+g} K i {window_s / 3600:.0f} h"
@@ -625,6 +658,7 @@ class OffsetGovernor:
             return out
 
         st.update(target=cand, since=now_ts)
+        self._last_skip.pop(key, None)
         self._save()
         out.update(value=cand, status="urgent" if urgent else "changed")
         return out
@@ -684,6 +718,47 @@ def _clean_sig(v: Any) -> Dict[str, Any]:
     return out
 
 
+_REQUIRED_SIG_NUM_KEYS = ("price", "away", "peak", "base")
+_OPTIONAL_SIG_NUM_KEYS = ("weather", "indoor")
+
+
+def _clean_history_entry(h: Any) -> Optional[Dict[str, Any]]:
+    """Validate one saved history entry; None skips damaged rows so missing
+    fields never default to 0 and make an unexplained reversal look explained."""
+    if not isinstance(h, dict):
+        return None
+    ts, frm, to, d = _num(h.get("ts"), None), _num(h.get("from"), None), _num(h.get("to"), None), _num(h.get("dir"), None)
+    if None in (ts, frm, to, d) or d not in (-1, 1):
+        return None
+    if not all(isinstance(h.get(k), bool) for k in ("reversal", "explained", "urgent")):
+        return None
+    raw_sig = h.get("sig")
+    if not isinstance(raw_sig, dict):
+        return None
+    if any(_num(raw_sig.get(k), None) is None for k in _REQUIRED_SIG_NUM_KEYS):
+        return None
+    if not isinstance(raw_sig.get("solar"), bool):
+        return None
+    for k in _OPTIONAL_SIG_NUM_KEYS:
+        if k in raw_sig and _num(raw_sig.get(k), None) is None:
+            return None
+    if "guard" in raw_sig and not isinstance(raw_sig.get("guard"), bool):
+        return None
+    if "reason" in raw_sig and not isinstance(raw_sig.get("reason"), str):
+        return None
+    return {
+        "ts": ts,
+        "from": frm,
+        "to": to,
+        "dir": int(d),
+        "reversal": h["reversal"],
+        "explained": h["explained"],
+        "urgent": h["urgent"],
+        "reason": str(h.get("reason") or "other"),
+        "sig": _clean_sig(raw_sig),
+    }
+
+
 def _clean_system(v: Any) -> Optional[Dict[str, Any]]:
     """Validate one saved climate-system state; None drops it (fresh start)."""
     if not isinstance(v, dict):
@@ -705,17 +780,9 @@ def _clean_system(v: Any) -> Optional[Dict[str, Any]]:
     hist = v.get("history")
     if isinstance(hist, list):
         for h in hist:
-            if not isinstance(h, dict):
-                continue
-            ts, frm, to, d = _num(h.get("ts"), None), _num(h.get("from"), None), _num(h.get("to"), None), _num(h.get("dir"), None)
-            if None in (ts, frm, to, d):
-                continue
-            out["history"].append({
-                "ts": ts, "from": frm, "to": to, "dir": 1 if d > 0 else -1,
-                "reversal": bool(h.get("reversal")), "explained": bool(h.get("explained", True)),
-                "urgent": bool(h.get("urgent")), "reason": str(h.get("reason") or "other"),
-                "sig": _clean_sig(h.get("sig")),
-            })
+            entry = _clean_history_entry(h)
+            if entry is not None:
+                out["history"].append(entry)
     return out
 
 

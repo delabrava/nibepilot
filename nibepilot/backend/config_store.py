@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import ipaddress
 import json
 import logging
 import math
@@ -45,6 +44,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # NibePilot may have left Allow heating (47371) OFF in the pump; this
     # flag turns it back ON once, then clears itself.
     "allow_heating_restore_pending": False,
+    # v1.9.55: one-time migration marker for shortening default
+    # safety.foreign_change_pause_hours from 6.0 h to 0.75 h (45 min).
+    "foreign_pause_migrated_1955": True,
     # v1.9.22: weekly summary as a Home Assistant notification (Monday
     # 08:00 local). weekly_report_last_week is the ISO week last sent.
     # v1.9.23: "off", "weekly" or "monthly" (replaces weekly_report_enabled).
@@ -113,6 +115,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "hw_stop_lux": "",
         "degree_minutes": "",
         "dm_start_heating": "",
+        "dm_diff_start_additive": "",
         "compressor_freq": "",
         "compressor_state": "",
         "supply_pump_speed": "",
@@ -154,6 +157,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "hotwater_period": "",
         "fan_speed_mode": "",
         "indoor_temp_s1": "",
+        "indoor_target_s1": "",
         "indoor_temp_s2": "",
         "indoor_temp_s3": "",
         "indoor_temp_s4": "",
@@ -171,10 +175,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "air_air_climate": "",
         "air_air_quiet_entity": "",
         "allow_heating_switch": "",
-        "rmu40_sensor_s1": "",
-        "rmu40_sensor_s2": "",
-        "rmu40_sensor_s3": "",
-        "rmu40_sensor_s4": "",
         "room_sensor_use_s1": "",
         "room_sensor_use_s2": "",
         "room_sensor_use_s3": "",
@@ -200,20 +200,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "compressor_kw": 1.8,  # Typical electrical power of compressor (e.g. 1.8 kW for F1245-6)
         "extra_room_1_label": "Övervåning",
         "extra_room_2_label": "Källare / Sovrum",
-    },
-    "rmu40": {
-        "enabled": False,
-        "mode": "ha_register",  # "ha_register" or "nibegw_udp"
-        "s1_enabled": False,
-        "s2_enabled": False,
-        "s3_enabled": False,
-        "s4_enabled": False,
-        "nibegw_host": "",
-        "udp_port_s1": 9999,
-        "udp_port_s2": 10000,
-        "udp_port_s3": 10001,
-        "udp_port_s4": 10002,
-        "sensor_timeout_min": 30,
     },
     "indoor": {
         "enabled": False,
@@ -299,6 +285,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "peak_pause_hw": True,
         "min_indoor_guard_enabled": False,
         "min_indoor_offset_c": -0.5,
+        # v1.9.44: no price boost when the room is already this far above
+        # target (mirror of the floor, own on/off switch)
+        "max_indoor_guard_enabled": True,
+        "max_indoor_offset_c": 0.5,
         "fast_start_dm_enabled": False,
         # v1.9.39: heating follows an hourly price plan (clear peaks and
         # valleys only). aggressiveness: auto (active for ground source,
@@ -331,6 +321,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "acknowledged_alarm_codes": [],  # Per-code alarm acknowledgements (new codes still trigger safety stop)
         "heater_guard_enabled": False,
         "heater_start_dm": -400.0,
+        "heater_start_from_pump": True,
         "heater_margin_dm": 90.0,
         "allow_heater_below_outdoor_c": -20.0,
         "heater_guard_indoor_drop_c": 1.0,
@@ -357,10 +348,17 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # v1.9.17: house watchdog (never lower the curve on a cold house).
         "watchdog_enabled": True,
         "watchdog_cold_margin_c": 1.5,
-        # v1.9.17: when something else (pump display, myUplink, an HA
+        # v1.9.17 / v1.9.55: when something else (pump display, myUplink, an HA
         # automation) changes the curve offset, NibePilot pauses its own
-        # writes there this many hours. 0 = do not pause.
-        "foreign_change_pause_hours": 6.0,
+        # writes there this many hours (default 45 min = 0.75 h). 0 = do not pause.
+        "foreign_change_pause_hours": 0.75,
+        # v1.9.51 (#1): optional notification after a confirmed pump write.
+        "write_notify_enabled": False,
+        "write_notify_target": "",
+        "write_notify_max_per_hour": 6,
+        # v1.9.54: alert-only watchdog when degree minutes stay low and supply
+        # stays cold without compressor/heater activity for 2 hours.
+        "heat_stop_alert_enabled": True,
     },
     "hotwater": {
         "enabled": False,
@@ -418,6 +416,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 }
 
 
+# price.max_indoor_guard_enabled (v1.9.44) is deliberately not a child of
+# price.enabled: it only ever removes a boost, so it stays at its default (on)
+# while price control is off and is already on the day the user enables it.
 PARENT_CHILD_TOGGLES = {
     "indoor": ("enabled", ["dm_brake_enabled", "dm_reset_enabled"]),
     "weather": ("enabled", ["wind_enabled", "sun_enabled", "simulate"]),
@@ -433,7 +434,6 @@ PARENT_CHILD_TOGGLES = {
         ],
     ),
     "fan": ("enabled", ["co2_enabled", "humidity_enabled", "low_cpr_enabled"]),
-    "rmu40": ("enabled", ["s1_enabled", "s2_enabled", "s3_enabled", "s4_enabled"]),
 }
 
 
@@ -539,7 +539,6 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
     return result
 
 
-_SAFE_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$")
 
 _ENUM_RULES: Dict[Tuple[str, ...], frozenset[str]] = {
     ("operation_mode",): frozenset({"simulation", "active", "paused"}),
@@ -551,7 +550,6 @@ _ENUM_RULES: Dict[Tuple[str, ...], frozenset[str]] = {
     ("pump_profile", "compressor_type"): frozenset({"on_off", "inverter"}),
     ("pump_profile", "emitter_type"): frozenset({"radiators", "floor", "combo"}),
     ("quick_modes", "away_hw_mode"): frozenset({"economy", "blocked", "unchanged"}),
-    ("rmu40", "mode"): frozenset({"ha_register", "nibegw_udp"}),
     ("weather", "source"): frozenset({"auto", "ha_entity", "coordinates"}),
     ("price", "source"): frozenset({"auto", "ha_sensor", "tibber_api", "spot_api"}),
     ("price", "pricing_mode"): frozenset({"trading", "fixed", "hybrid"}),
@@ -584,11 +582,6 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("quick_modes", "away_curve_drop_k"): (0.0, 10.0),
     ("house_profile", "heated_area_m2"): (10, 2000),
     ("house_profile", "compressor_kw"): (0.2, 30.0),
-    ("rmu40", "udp_port_s1"): (1, 65535),
-    ("rmu40", "udp_port_s2"): (1, 65535),
-    ("rmu40", "udp_port_s3"): (1, 65535),
-    ("rmu40", "udp_port_s4"): (1, 65535),
-    ("rmu40", "sensor_timeout_min"): (1, 1440),
     ("indoor", "target_s1"): (5.0, 35.0),
     ("indoor", "target_s2"): (5.0, 35.0),
     ("indoor", "target_s3"): (5.0, 35.0),
@@ -637,6 +630,7 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("price", "spike_sek"): (1.0, 20.0),
     ("safety", "watchdog_cold_margin_c"): (0.5, 5.0),
     ("safety", "foreign_change_pause_hours"): (0.0, 48.0),
+    ("safety", "write_notify_max_per_hour"): (1, 30),
     ("price", "fixed_very_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_expensive_sek"): (-10.0, 50.0),
@@ -657,6 +651,7 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("price", "peak_end_hour"): (0, 24),
     ("price", "peak_curve_drop_k"): (0.0, 10.0),
     ("price", "min_indoor_offset_c"): (-10.0, 5.0),
+    ("price", "max_indoor_offset_c"): (0.0, 3.0),
     ("solar", "start_w"): (0.0, 50000.0),
     ("solar", "release_w"): (0.0, 50000.0),
     ("solar", "hold_on_min"): (0, 240),
@@ -688,16 +683,6 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("fan", "low_cpr_freq_hz"): (0.0, 150.0),
     ("fan", "cold_outdoor_limit_c"): (-40.0, 20.0),
 }
-
-
-def _is_valid_host(host: str) -> bool:
-    if not host:
-        return True
-    try:
-        ipaddress.ip_address(host)
-        return True
-    except ValueError:
-        return bool(_SAFE_HOSTNAME_RE.match(host))
 
 
 def _validate_against_schema(
@@ -784,9 +769,11 @@ def validate_config_patch(
     if min_off > max_off:
         raise ValueError("Invalid safety offsets: min_total_offset must be <= max_total_offset")
 
-    rmu_host = str(merged_cfg.get("rmu40", {}).get("nibegw_host") or "").strip()
-    if rmu_host and not _is_valid_host(rmu_host):
-        raise ValueError("Invalid rmu40.nibegw_host: expected IP address or hostname")
+    notify_target = str((merged_cfg.get("safety") or {}).get("write_notify_target") or "").strip()
+    if notify_target and not re.fullmatch(r"(?:script|notify)\.[a-z0-9_]+", notify_target):
+        raise ValueError(
+            f"Invalid safety.write_notify_target: {notify_target!r} (expected 'notify.<service>' or 'script.<name>')"
+        )
 
     # P3-4 (v1.9.13): an invalid time_zone used to fall back to the system
     # timezone silently, shifting daily history boundaries without warning.
@@ -879,15 +866,14 @@ def _sanitize_section(
 
 
 # P2 (v1.9.7): load-warning paths whose sanitized value can affect pump
-# safety — write targets, connection profile, control gains/setpoints, RMU-40
-# UDP target or the safety section itself. Warnings outside these paths
+# safety — write targets, connection profile, control gains/setpoints or
+# the safety section itself. Warnings outside these paths
 # (location, language, price source, house profile, ...) are sanitized to
 # defaults but must NOT force the whole add-on into simulation mode.
 _SAFETY_RELEVANT_LOAD_PATH_PREFIXES: Tuple[str, ...] = (
     "safety.",
     "pump_profile.",
     "entities.",
-    "rmu40.",
     "pump_settings.",
     "indoor.",
     "operation_mode",
@@ -902,7 +888,7 @@ def _is_safety_relevant_load_warning(warning: str) -> bool:
     so a future warning format cannot silently keep Active Control running.
     """
     text = str(warning or "")
-    if "rmu40" in text or "safety" in text or "Corrupt JSON" in text:
+    if "safety" in text or "Corrupt JSON" in text:
         return True
     # Check EVERY quoted token: the dotted config path is not always the
     # first one (e.g. "Incompatible domain 'sensor' for
@@ -929,8 +915,7 @@ def _clear_stale_entity_mappings(config: Dict[str, Any]) -> List[str]:
     reappear on save. Clearing is logged and reported via a visible
     load warning, never silent. Warning texts deliberately quote only
     the bare entity key, so the safety classifier does not treat a
-    harmless cleanup as safety-relevant (RMU-40 keys stay
-    safety-relevant, matching the existing rmu40 rule).
+    harmless cleanup as safety-relevant.
     """
     warnings: List[str] = []
     entities = config.get("entities")
@@ -942,7 +927,12 @@ def _clear_stale_entity_mappings(config: Dict[str, Any]) -> List[str]:
     # case — clearing it here used to make a blocked VV period (47134=0)
     # permanent after exit/restart, with the step silently skipped.
     snap = config.get("pump_backup_snapshot")
-    snapshot_has_hw_period = isinstance(snap, dict) and snap.get("hotwater_period") is not None
+    raw_snap_hp = snap.get("hotwater_period") if isinstance(snap, dict) else None
+    try:
+        snap_hp_val = None if isinstance(raw_snap_hp, bool) or raw_snap_hp is None else float(raw_snap_hp)
+    except (TypeError, ValueError):
+        snap_hp_val = None
+    snapshot_has_hw_period = snap_hp_val is not None and math.isfinite(snap_hp_val) and snap_hp_val > 0
     gate_ctx = gate_context_from_config(
         config,
         model_spec=get_model_spec(
@@ -1068,6 +1058,37 @@ def _migrate_write_governor(raw: Dict[str, Any]) -> None:
         saf["max_offset_kelvin_per_day"] = 40.0
 
 
+RMU40_REMOVED_NOTICE = (
+    "RMU-40-spegling är borttagen ur NibePilot och har stängts av. Inomhusregleringen "
+    "använder fortfarande din rumsgivare. Kontrollera att pumpens egen rumsgivare "
+    "(BT50 / meny 5.2) och eventuell NibeGW-inställning för RMU-40 står som du vill. / "
+    "The RMU-40 mirror was removed from NibePilot and has been turned off. Indoor control "
+    "still uses your room sensor. Please check that the pump's own room sensor "
+    "(BT50 / menu 5.2) and any NibeGW RMU-40 setting are configured as you want."
+)
+
+
+def _migrate_removed_rmu40(raw: Dict[str, Any]) -> Tuple[bool, bool]:
+    """Drop the removed virtual RMU-40 mirror without an unknown-key warning.
+
+    Returns (changed, was_enabled). changed means the file must be saved
+    again so this runs only once; was_enabled means the user had it on and
+    gets a one-time notice.
+    """
+    changed = False
+    was_enabled = False
+    rmu = raw.pop("rmu40", None)
+    if rmu is not None:
+        changed = True
+        was_enabled = isinstance(rmu, dict) and rmu.get("enabled") is True
+    ents = raw.get("entities")
+    if isinstance(ents, dict):
+        for idx in (1, 2, 3, 4):
+            if ents.pop(f"rmu40_sensor_s{idx}", None) is not None:
+                changed = True
+    return changed, was_enabled
+
+
 def _migrate_removed_summer_mode(raw: Dict[str, Any]) -> None:
     """v1.9.22: drop quick_modes.summer_mode_enabled without a load warning.
     If it was ON, ask for a one-time restore of Allow heating."""
@@ -1076,6 +1097,25 @@ def _migrate_removed_summer_mode(raw: Dict[str, Any]) -> None:
         was_on = qm.pop("summer_mode_enabled") is True
         if was_on:
             raw["allow_heating_restore_pending"] = True
+
+
+def _migrate_foreign_change_pause(raw: Dict[str, Any]) -> bool:
+    """v1.9.55: migrate saved default 6.0 h foreign-change pause to 0.75 h once.
+
+    Uses foreign_pause_migrated_1955 so a user who later sets 6.0 h keeps it.
+    Returns True only when the file on disk actually changed and must be saved.
+    """
+    if raw.get("foreign_pause_migrated_1955") is True:
+        return False
+    saf = raw.get("safety")
+    if isinstance(saf, dict) and "foreign_change_pause_hours" in saf:
+        val = saf.get("foreign_change_pause_hours")
+        if not isinstance(val, bool) and isinstance(val, (int, float)) and float(val) == 6.0:
+            saf["foreign_change_pause_hours"] = 0.75
+            raw["foreign_pause_migrated_1955"] = True
+            logger.info("v1.9.55: paus vid ändring utanför NibePilot ändras från 6 h till 45 min (0.75 h)")
+            return True
+    return False
 
 
 def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
@@ -1113,11 +1153,6 @@ def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[s
         sanitized["safety"]["min_total_offset"] = DEFAULT_CONFIG["safety"]["min_total_offset"]
         sanitized["safety"]["max_total_offset"] = DEFAULT_CONFIG["safety"]["max_total_offset"]
         warnings.append("Invalid safety offsets (min_total_offset > max_total_offset) — reverted to defaults")
-
-    rmu_host = str(sanitized.get("rmu40", {}).get("nibegw_host") or "").strip()
-    if rmu_host and not _is_valid_host(rmu_host):
-        sanitized["rmu40"]["nibegw_host"] = ""
-        warnings.append(f"Invalid rmu40.nibegw_host {rmu_host!r} — cleared")
 
     # P3-4 (v1.9.13): invalid time_zone is reset to the default with a
     # warning instead of silently falling back to the system timezone.
@@ -1208,6 +1243,7 @@ class ConfigStore:
         self._token_path = base_dir / "tibber_token.json"
         self.corrupt_backup_path: Optional[str] = None
         self.load_warnings: List[str] = []
+        self.rmu40_removed_notice = False
         self._lock = threading.RLock()
         self._config = self._load()
 
@@ -1306,6 +1342,7 @@ class ConfigStore:
 
     def _load(self) -> Dict[str, Any]:
         self.load_warnings = []
+        self.rmu40_removed_notice = False
         if self.path.exists():
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
@@ -1314,6 +1351,8 @@ class ConfigStore:
                 _migrate_removed_summer_mode(raw)
                 _migrate_report_frequency(raw)
                 _migrate_write_governor(raw)
+                rmu_changed, rmu_was_on = _migrate_removed_rmu40(raw)
+                foreign_pause_changed = _migrate_foreign_change_pause(raw)
             except Exception as exc:
                 logger.error("Corrupt config.json at %s (%s) — resetting to defaults", self.path, exc)
                 self._backup_corrupt_file()
@@ -1355,7 +1394,10 @@ class ConfigStore:
                 # P2-5 (v1.9.13): also persist when unknown keys were
                 # stripped (P3-3) — otherwise the warning recurs at
                 # every restart until someone saves in the UI.
-                if cleanup_warnings or unknown_keys:
+                if rmu_was_on:
+                    self.load_warnings.append(RMU40_REMOVED_NOTICE)
+                    self.rmu40_removed_notice = True
+                if cleanup_warnings or unknown_keys or rmu_changed or foreign_pause_changed:
                     self._persist_cleaned_config(loaded)
                 return loaded
             except Exception as exc:
@@ -1376,7 +1418,10 @@ class ConfigStore:
                 # forcing simulation in memory) stayed invalid on disk,
                 # so the warning + simulation forcing recurred at every
                 # restart until someone saved in the UI.
-                if warnings:
+                if rmu_was_on:
+                    self.load_warnings.append(RMU40_REMOVED_NOTICE)
+                    self.rmu40_removed_notice = True
+                if warnings or rmu_changed or foreign_pause_changed:
                     self._persist_cleaned_config(sanitized)
                 return sanitized
         return copy.deepcopy(DEFAULT_CONFIG)
@@ -1401,7 +1446,30 @@ class ConfigStore:
             _clear_stale_entity_mappings(candidate)
             self._config = candidate
             self._save_locked()
+            self._refresh_load_warnings_locked()
             return copy.deepcopy(self._config)
+
+    def _refresh_load_warnings_locked(self) -> None:
+        """v1.9.43 (#80): recompute start-up warnings after a save.
+
+        They used to stay until the next restart, so a mapping the user had
+        just fixed was still reported as blocked or cleared. Blocked write
+        mappings are checked again against the saved config; "cleared
+        mapping" notes go once the key is mapped again; unknown keys are
+        gone once the cleaned config is saved. Other notes stay.
+        """
+        ents = self._config.get("entities") or {}
+        kept: List[str] = []
+        for warn in self.load_warnings:
+            if warn.startswith("Blockerad skrivmappning:") or warn.startswith("Okänd konfigurationsnyckel"):
+                continue
+            if warn.startswith("Rensad "):
+                m_key = re.search(r"'([a-z0-9_]+)'", warn)
+                if m_key and str(ents.get(m_key.group(1)) or "").strip():
+                    continue
+            kept.append(warn)
+        kept.extend(_blocked_write_mapping_warnings(self._config))
+        self.load_warnings = kept
 
     def reset(self) -> Dict[str, Any]:
         # P3-6 (review, v1.9.13): a factory reset used to delete the
@@ -1474,3 +1542,35 @@ class ConfigStore:
             encoding="utf-8",
         )
         tmp_path.replace(self.path)
+
+
+_CLIENT_DEFAULT_SECTIONS = (
+    "quick_modes",
+    "house_profile",
+    "indoor",
+    "weather",
+    "price",
+    "solar",
+    "safety",
+    "hotwater",
+    "fan",
+    "ha_publish",
+)
+_CLIENT_DEFAULT_EXCLUDED_KEYS = {
+    "quick_modes": frozenset({"away_mode_enabled", "away_return_at"}),
+    "house_profile": frozenset({"extra_room_1_label", "extra_room_2_label"}),
+    "price": frozenset({"tibber_api_token"}),
+    "safety": frozenset({"acknowledged_alarm_codes", "write_notify_target"}),
+}
+
+
+def export_config_defaults_for_client() -> Dict[str, Any]:
+    """Return non-secret setting defaults from DEFAULT_CONFIG for per-field UI reset (#72)."""
+    out: Dict[str, Any] = {}
+    for sec in _CLIENT_DEFAULT_SECTIONS:
+        src = DEFAULT_CONFIG.get(sec)
+        if not isinstance(src, dict):
+            continue
+        skip = _CLIENT_DEFAULT_EXCLUDED_KEYS.get(sec, frozenset())
+        out[sec] = {k: copy.deepcopy(v) for k, v in src.items() if k not in skip}
+    return out

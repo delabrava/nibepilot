@@ -158,7 +158,8 @@
         </div>
       </summary>
       <div class="offset-formula sch-formula" id="offsetFormulaBar"></div>
-      <div class="decision-now" id="decisionNowText"></div>
+      <div class="decision-now" id="decisionNowText" hidden></div>
+      <div class="decision-details" id="decisionDetailsText" hidden></div>
       <div class="live-mini-strip decision-modules" id="decisionModules"></div>
     </details>
 
@@ -607,7 +608,7 @@
     </section>
 
     <!-- ================================================================== -->
-    <!-- TAB 8: SYSTEM PROFILE, RMU-40 OPTION, ENTITIES & DANGER ZONE       -->
+    <!-- TAB 8: SYSTEM PROFILE, ENTITIES & DANGER ZONE                       -->
     <!-- ================================================================== -->
     <section class="tab-pane" id="pane-entities">
       <div class="card" style="margin-bottom: 18px;">
@@ -619,18 +620,6 @@
           <button class="btn" type="button" id="btnWizard" data-i18n="btn_run_wizard">Kör Startguiden</button>
         </div>
         <div id="formProfile"></div>
-      </div>
-
-      <div class="card" style="margin-bottom: 18px;">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title" data-i18n="sec_rmu_title">Virtuell RMU-40 (Tillval)</h2>
-            <div class="card-subtitle" data-i18n="sub_rmu_card">Speglar din inomhusgivare till värmepumpen som en virtuell RMU-40-rumspanel via HA-register eller NibeGW UDP.</div>
-          </div>
-          <span class="module-status-pill" id="badgeRmuLive">--</span>
-        </div>
-        <div class="live-mini-strip" id="rmuLiveStrip"></div>
-        <div id="formRmu40"></div>
       </div>
 
       <div class="card" style="margin-bottom: 18px;">
@@ -719,6 +708,13 @@
         <a href="./api/diagnostics.json" download="nibepilot_diagnostics.json" data-i18n="btn_download_diag">Ladda ner diagnostik</a>
       </div>
 
+      <div class="card" style="margin-bottom: 18px;" id="writeWarningsCard" hidden>
+        <div class="card-header">
+          <h2 class="card-title" data-i18n="write_warnings_title">Skrivningar till pumpen som behöver koll</h2>
+        </div>
+        <div class="alert-list" id="writeWarningsList"></div>
+      </div>
+
       <div class="card" style="margin-bottom: 18px;" id="configWarningsCard">
         <div class="card-header">
           <h2 class="card-title" data-i18n="config_warnings_title">Varningar vid inläsning av konfiguration</h2>
@@ -748,6 +744,7 @@
             </div>
             <a class="btn" href="./api/export/daily.csv?days=3650" download="nibepilot_daily_history.csv" data-i18n="btn_export_daily_csv">⬇ Dygnsdata (CSV)</a>
             <a class="btn" href="./api/export/telemetry.csv?hours=168" download="nibepilot_telemetry_7d.csv" data-i18n="btn_export_raw_csv">⬇ 7d Rådata (CSV)</a>
+            <a class="btn" href="./api/export/decisions.csv?hours=168" download="nibepilot_decisions_7d.csv" data-i18n="btn_export_decisions_csv">⬇ Beslutslogg (CSV)</a>
           </div>
         </div>
         <div class="kpi-grid health-grid-4" id="dailySummaryKpis" style="margin-bottom: 14px;"></div>

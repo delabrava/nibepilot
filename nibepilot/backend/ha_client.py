@@ -122,6 +122,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._cache_fetched_at: Dict[str, float] = {}
         self._hw_period_forced_off = False
         self.restore_failures: List[Dict[str, str]] = []
+        self.restore_skipped_foreign: List[Dict[str, str]] = []
         self.last_error: Optional[str] = None
         self.last_write_error: Optional[str] = None
         # P1-2 (v1.9.13): True when the last apply_controls() cycle had a
@@ -142,6 +143,14 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._pending_verify: Dict[str, Dict[str, Any]] = {}
         self.write_verify_failures: List[Dict[str, Any]] = []
         self.write_verify_ok_count: int = 0
+        # v1.9.42 (#82): value NibePilot wrote whose read-back timed out.
+        # NibeGW can report a written register 6-7 min late; when exactly
+        # that value shows up later it is our own write, not someone else's.
+        # eid -> (expected value, monotonic deadline)
+        self._late_confirm: Dict[str, Tuple[str, float]] = {}
+        # v1.9.51 (#1): confirmed writes waiting to be notified (read-back OK only).
+        self._confirmed_writes_queue: List[Dict[str, Any]] = []
+        self._late_confirm_meta: Dict[str, Tuple[str, Optional[str]]] = {}
         # v1.9.17: daily write caps (per local day, in memory).
         self._daily_caps: Dict[str, Any] = {"day": "", "writes": {}, "kelvin": 0.0, "logged": set(), "fallback": {}}
         self._daily_caps_path: Optional[Path] = None
@@ -152,6 +161,11 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._known_values: Dict[str, str] = {}
         self._own_write_at: Dict[str, float] = {}
         self.foreign_changes: List[Dict[str, Any]] = []
+        # v1.9.55: track active foreign-change holds so returning to our prior
+        # value releases the pause at once, and notify/dismiss events stay synced.
+        self._foreign_hold: Dict[str, Dict[str, Any]] = {}
+        self._foreign_release_events: List[Dict[str, Any]] = []
+        self._foreign_seq: int = 0
         # v1.9.38: set when the daily-cap fallback to base ran; main.py logs it once and clears it.
         self.last_cap_fallback: Optional[Dict[str, Any]] = None
         self._cap_fallback_attempts: Dict[str, int] = {}
@@ -160,13 +174,13 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._last_curve_write: Dict[int, Tuple[float, int, float]] = {}
 
     # --- v1.9.17: daily caps -------------------------------------------
-    _CAP_EXEMPT_PREFIXES = ("rmu40_sensor_",)
-
     def set_state_dir(self, data_dir: str) -> None:
         self._daily_caps_path = Path(data_dir) / "daily_caps.json"
         self._load_daily_caps()
         self._own_writes_path = Path(data_dir) / "own_writes.json"
         self._load_own_writes()
+        self._foreign_holds_path = Path(data_dir) / "foreign_holds.json"
+        self._load_foreign_holds()
 
     # --- v1.9.40: own writes survive a restart ---------------------------
     # The shutdown failsafe writes the base offset from the old process
@@ -176,6 +190,108 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     # writes are therefore saved with their wall-clock time, and the new
     # process gives them the same read-back grace as its own writes.
     _own_writes_path: Optional[Path] = None
+    _foreign_holds_path: Optional[Path] = None
+
+    def _load_foreign_holds(self) -> None:
+        """v1.9.55: reload active foreign-change pauses after a restart without extending until_wall."""
+        path = self._foreign_holds_path
+        if not path or not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(raw, dict):
+            return
+        now_wall, now_mono = time.time(), time.monotonic()
+        changed = False
+        for eid, entry in raw.items():
+            if not isinstance(entry, dict):
+                changed = True
+                continue
+            key = str(entry.get("key") or "")
+            raw_until = entry.get("until_wall")
+            if isinstance(raw_until, bool):
+                changed = True
+                continue
+            until_wall = _parse_float(raw_until)
+            if (
+                key not in self.FOREIGN_WATCH_KEYS
+                or entry.get("ours") is None
+                or entry.get("to") is None
+                or until_wall is None
+                or not math.isfinite(until_wall)
+            ):
+                changed = True
+                continue
+            remaining = until_wall - now_wall
+            if remaining <= 0.0:
+                changed = True
+                self._foreign_release_events.append({
+                    "entity_id": str(eid),
+                    "key": key,
+                    "reason": "expired",
+                    "value": None,
+                    "ours": str(entry["ours"]),
+                    "ts": now_wall,
+                    "_seq": self._foreign_seq,
+                    "dismiss_always": True,
+                })
+                continue
+            raw_pause_h = entry.get("pause_h")
+            parsed_pause_h = None if isinstance(raw_pause_h, bool) else _parse_float(raw_pause_h)
+            if parsed_pause_h is not None and math.isfinite(parsed_pause_h) and parsed_pause_h > 0.0:
+                saved_pause_h = min(float(parsed_pause_h), 48.0)
+            else:
+                saved_pause_h = 0.75
+            max_remaining = saved_pause_h * 3600.0
+            if remaining > max_remaining:
+                remaining = max_remaining
+                until_wall = now_wall + remaining
+                changed = True
+            until_mono = now_mono + remaining
+            self._foreign_hold[str(eid)] = {
+                "ours": str(entry["ours"]),
+                "key": key,
+                "until": until_mono,
+                "until_wall": until_wall,
+                "to": str(entry["to"]),
+                "pause_h": saved_pause_h,
+                "notified": bool(entry.get("notified", True)),
+            }
+            self._write_fail_backoff[str(eid)] = (until_mono, 1, "foreign_change")
+            self._known_values[str(eid)] = str(entry["to"])
+        if changed:
+            self._persist_foreign_holds()
+
+    def _persist_foreign_holds(self) -> None:
+        path = self._foreign_holds_path
+        if not path:
+            return
+        if not self._foreign_hold:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            except Exception as exc:
+                logger.debug("Could not remove foreign_holds.json: %s", exc)
+            return
+        data: Dict[str, Any] = {}
+        for eid, hold in self._foreign_hold.items():
+            data[str(eid)] = {
+                "key": hold["key"],
+                "ours": hold["ours"],
+                "to": hold["to"],
+                "until_wall": hold["until_wall"],
+                "pause_h": float(hold.get("pause_h", 0.75)),
+                "notified": bool(hold.get("notified", False)),
+            }
+        try:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception as exc:
+            logger.debug("Could not save foreign_holds.json: %s", exc)
 
     def _load_own_writes(self) -> None:
         path = self._own_writes_path
@@ -280,7 +396,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
 
     def daily_cap_block_reason(self, eid: str, entity_key: Optional[str], new_value: Optional[float], config: Dict[str, Any]) -> Optional[str]:
         """Return why a write is over today's cap, or None when it may go."""
-        if not entity_key or entity_key.startswith(self._CAP_EXEMPT_PREFIXES):
+        if not entity_key:
             return None
         safety = config.get("safety", {}) if isinstance(config, dict) else {}
         tz_name = (config.get("location") or {}).get("time_zone") if isinstance(config, dict) else None
@@ -390,7 +506,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         return self._states_match(value, pend.get("expected"))
 
     def _record_daily_write(self, eid: str, entity_key: Optional[str], prev: Optional[float], new: Optional[float]) -> None:
-        if not entity_key or entity_key.startswith(self._CAP_EXEMPT_PREFIXES):
+        if not entity_key:
             return
         caps = self._caps_today()
         caps["writes"][eid] = int(caps["writes"].get(eid, 0)) + 1
@@ -435,7 +551,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             if changed:
                 self._record_daily_write(eid, entity_key, before, now_val)
                 self._queue_verify(eid, entity_key)
-                written = {"target": eid, "value": str(now_val)}
+                written = {"target": eid, "value": str(now_val), "key": entity_key}
             stands = now_val
         except Exception as exc:
             error = str(exc)
@@ -609,7 +725,9 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     # --- v1.9.17: read-back verification -----------------------------------
     VERIFY_MIN_AGE_SEC = 60.0
 
-    VERIFY_GIVE_UP_SEC = 300.0
+    # v1.9.42 (#82): NibeGW reports a written register up to 6-7 min late,
+    # so a 5-min give-up flagged good writes as "not taken".
+    VERIFY_GIVE_UP_SEC = 600.0
 
     VERIFY_PAUSE_SEC = 1800.0
 
@@ -625,6 +743,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             self._pending_verify[eid] = {
                 "expected": str(expected),
                 "key": entity_key or existing.get("key") or "",
+                "from": existing.get("from"),
                 "at": float(existing.get("at", time.monotonic())),
                 "checks": int(existing.get("checks", 0)),
                 "give_up": min(float(existing.get("give_up", self.VERIFY_GIVE_UP_SEC)), requested_give_up),
@@ -634,6 +753,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._pending_verify[eid] = {
             "expected": str(expected),
             "key": entity_key or "",
+            "from": self._known_values.get(eid),
             "at": time.monotonic(),
             "checks": 0,
             "give_up": requested_give_up,
@@ -709,6 +829,14 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             if self._states_match(actual, pend["expected"]):
                 self.write_verify_ok_count += 1
                 self._known_values[eid] = str(pend["expected"])
+                self._confirmed_writes_queue.append({
+                    "entity_id": eid,
+                    "key": pend.get("key") or "",
+                    "from": pend.get("from"),
+                    "to": str(pend["expected"]),
+                    "late": False,
+                    "ts": time.time(),
+                })
                 logger.info("Skrivning bekräftad: %s = %s", eid, pend["expected"])
                 self._pending_verify.pop(eid, None)
                 continue
@@ -735,33 +863,95 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 }
                 self.write_verify_failures = (self.write_verify_failures + [entry])[-20:]
                 self._write_fail_backoff[eid] = (now + self.VERIFY_PAUSE_SEC, 1, msg)
+                self._late_confirm[eid] = (str(pend["expected"]), now + self.VERIFY_PAUSE_SEC)
+                self._late_confirm_meta[eid] = (str(pend.get("key") or ""), pend.get("from"))
                 self.last_write_error = msg
                 failed.append(entry)
         return failed
 
     FOREIGN_WATCH_KEYS = ("curve_offset_s1", "curve_offset_s2", "curve_offset_s3", "curve_offset_s4")
-    FOREIGN_WRITE_GRACE_SEC = 300.0
+    FOREIGN_WRITE_GRACE_SEC = 600.0
+
+    def mark_foreign_hold_notified(self, key: str) -> None:
+        """Persist that the HA notification for an active foreign-change hold was sent."""
+        changed = False
+        for hold in self._foreign_hold.values():
+            if hold.get("key") == key and not hold.get("notified"):
+                hold["notified"] = True
+                changed = True
+        if changed:
+            self._persist_foreign_holds()
+
+    def has_active_foreign_hold(self, entity_id: str) -> bool:
+        """True while ``entity_id`` has an active foreign-change pause."""
+        if not entity_id:
+            return False
+        hold = self._foreign_hold.get(entity_id)
+        if not hold:
+            return False
+        return time.monotonic() < float(hold.get("until", 0.0))
+
+    def pop_foreign_release_events(self) -> List[Dict[str, Any]]:
+        """Return and clear pending foreign-change release/expiry events."""
+        events = self._foreign_release_events
+        self._foreign_release_events = []
+        return events
 
     def detect_foreign_changes(self, config: Dict[str, Any], fresh: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """v1.9.17: notice when the curve offset changed without NibePilot.
+        """v1.9.17 / v1.9.55: notice when the curve offset changed without NibePilot.
 
         Two controllers on one pump fight each other. When the offset is
         changed by something else while NibePilot is in active mode, its
-        own writes there pause for safety.foreign_change_pause_hours so
-        the person's (or myUplink's) change is respected. Only in active
-        mode: in simulation every change is someone else's by design.
+        own writes there pause for safety.foreign_change_pause_hours (default
+        0.75 h / 45 min) or until the value returns to NibePilot's prior value.
+        Only in active mode: in simulation every change is someone else's by design.
         """
         if str(config.get("operation_mode", "simulation")) != "active":
             self._known_values.clear()
+            if self._foreign_hold:
+                now_wall = time.time()
+                for eid_h, hold in list(self._foreign_hold.items()):
+                    self._foreign_release_events.append({
+                        "entity_id": eid_h,
+                        "key": hold["key"],
+                        "reason": "cleared",
+                        "value": None,
+                        "ours": hold["ours"],
+                        "ts": now_wall,
+                        "_seq": self._foreign_seq,
+                    })
+                self._foreign_hold.clear()
+                self._persist_foreign_holds()
             return []
         safety = config.get("safety", {}) or {}
         try:
-            pause_h = float(safety.get("foreign_change_pause_hours", 6.0))
+            pause_h = float(safety.get("foreign_change_pause_hours", 0.75))
         except (TypeError, ValueError):
-            pause_h = 6.0
+            pause_h = 0.75
         ent_map = config.get("entities", {}) or {}
         found: List[Dict[str, Any]] = []
         now_mono = time.monotonic()
+        # v1.9.55 (B3): expire holds whose timer has elapsed even if the entity
+        # is absent from this cycle's fresh snapshot.
+        expired_any = False
+        for eid_h, hold in list(self._foreign_hold.items()):
+            if now_mono >= float(hold["until"]):
+                self._foreign_hold.pop(eid_h, None)
+                expired_any = True
+                backoff = self._write_fail_backoff.get(eid_h)
+                if backoff and backoff[2] == "foreign_change" and now_mono >= float(backoff[0]):
+                    self._write_fail_backoff.pop(eid_h, None)
+                self._foreign_release_events.append({
+                    "entity_id": eid_h,
+                    "key": hold["key"],
+                    "reason": "expired",
+                    "value": None,
+                    "ours": hold["ours"],
+                    "ts": time.time(),
+                    "_seq": self._foreign_seq,
+                })
+        if expired_any:
+            self._persist_foreign_holds()
         for key in self.FOREIGN_WATCH_KEYS:
             eid = str(ent_map.get(key) or "").strip()
             st = fresh.get(eid) if eid else None
@@ -774,24 +964,74 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 continue  # our own write is still on its way
             own_at = self._own_write_at.get(eid)
             if own_at is not None and (now_mono - own_at) < self.FOREIGN_WRITE_GRACE_SEC:
-                continue  # wait ~5 min for pump/NibeGW read-back after our own write
+                continue  # wait ~10 min for pump/NibeGW read-back after our own write
+            # v1.9.55 (B2): if the pump returned to NibePilot's value during an
+            # active foreign_change pause, release immediately without flagging
+            # the return as a new foreign change. Never touch verify failures.
+            hold = self._foreign_hold.get(eid)
+            if hold is not None:
+                backoff = self._write_fail_backoff.get(eid)
+                if backoff and backoff[2] == "foreign_change" and now_mono < float(backoff[0]):
+                    if self._states_match(val, hold["ours"]):
+                        self._write_fail_backoff.pop(eid, None)
+                        self._foreign_hold.pop(eid, None)
+                        self._persist_foreign_holds()
+                        self._known_values[eid] = str(val)
+                        self._foreign_release_events.append({
+                            "entity_id": eid,
+                            "key": hold["key"],
+                            "reason": "returned",
+                            "value": str(val),
+                            "ours": hold["ours"],
+                            "ts": time.time(),
+                            "_seq": self._foreign_seq,
+                        })
+                        logger.info(
+                            "Kurvjusteringen är tillbaka på NibePilots värde (%s = %s), styrningen fortsätter",
+                            eid,
+                            val,
+                        )
+                        continue
+                else:
+                    self._foreign_hold.pop(eid, None)
+                    self._persist_foreign_holds()
             known = self._known_values.get(eid)
             self._known_values[eid] = str(val)
             if known is None or self._states_match(val, known):
                 continue
+            if self._confirm_late_write(eid, val):
+                continue
+            ours_val = known
             if pause_h > 0:
-                self._write_fail_backoff[eid] = (now_mono + pause_h * 3600.0, 1, "foreign_change")
-                tail_sv = f" NibePilot pausar sin styrning där i {pause_h:g} h. Spara inställningarna för att återuppta direkt."
-                tail_en = f" NibePilot pauses its control there for {pause_h:g} h. Save the settings to resume at once."
+                pause_min = max(1, int(round(pause_h * 60.0)))
+                until_mono = now_mono + pause_h * 3600.0
+                until_wall = time.time() + pause_h * 3600.0
+                self._write_fail_backoff[eid] = (until_mono, 1, "foreign_change")
+                ours_val = self._foreign_hold[eid]["ours"] if eid in self._foreign_hold else known
+                self._foreign_hold[eid] = {
+                    "ours": ours_val,
+                    "key": key,
+                    "until": until_mono,
+                    "until_wall": until_wall,
+                    "to": str(val),
+                    "pause_h": pause_h,
+                    "notified": False,
+                }
+                self._persist_foreign_holds()
+                tail_sv = f" NibePilot pausar sin styrning där i {pause_min} minuter. Spara inställningarna för att återuppta direkt."
+                tail_en = f" NibePilot pauses its control there for {pause_min} minutes. Save the settings to resume at once."
             else:
                 tail_sv = " Pausen är avstängd, så NibePilot styr vidare vid nästa cykel."
                 tail_en = " The pause is switched off, so NibePilot resumes control next cycle."
+            self._foreign_seq += 1
             entry = {
                 "entity_id": eid,
                 "key": key,
                 "from": known,
+                "ours": ours_val,
                 "to": str(val),
                 "ts": int(time.time()),
+                "_seq": self._foreign_seq,
                 "pause_h": pause_h,
                 "message_sv": f"Kurvjusteringen ändrades utanför NibePilot ({eid}: {known} → {val}), "
                 f"t.ex. på pumpens display, i myUplink eller av en automation i HA." + tail_sv,
@@ -803,9 +1043,64 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             found.append(entry)
         return found
 
+    def _confirm_late_write(self, eid: str, val: Any) -> bool:
+        """v1.9.42 (#82): a timed-out write of ours that arrives late.
+
+        True when ``val`` is exactly the value whose read-back timed out
+        within the last VERIFY_PAUSE_SEC: the pump took it, NibeGW was just
+        slow. The verify pause and its warning are withdrawn and the change
+        is not reported as foreign.
+        """
+        late = self._late_confirm.get(eid)
+        if not late:
+            return False
+        expected, deadline = late
+        if time.monotonic() > deadline:
+            self._late_confirm.pop(eid, None)
+            return False
+        if not self._states_match(val, expected):
+            return False
+        self._late_confirm.pop(eid, None)
+        late_key, late_from = self._late_confirm_meta.pop(eid, ("", None))
+        self.write_verify_ok_count += 1
+        self._confirmed_writes_queue.append({
+            "entity_id": eid,
+            "key": late_key,
+            "from": late_from,
+            "to": str(expected),
+            "late": True,
+            "ts": time.time(),
+        })
+        backoff = self._write_fail_backoff.get(eid)
+        if backoff and str(backoff[2]).startswith("Pumpen tog inte värdet"):
+            self._write_fail_backoff.pop(eid, None)
+            if self.last_write_error == backoff[2]:
+                self.last_write_error = None
+        self.write_verify_failures = [
+            f for f in self.write_verify_failures
+            if not (f.get("entity_id") == eid and self._states_match(f.get("expected"), expected))
+        ]
+        logger.info("Skrivning bekräftad sent: %s = %s (NibeGW rapporterade värdet med fördröjning)", eid, expected)
+        return True
+
     def clear_write_backoff(self) -> None:
+        if self._foreign_hold:
+            now_wall = time.time()
+            for eid_h, hold in list(self._foreign_hold.items()):
+                self._foreign_release_events.append({
+                    "entity_id": eid_h,
+                    "key": hold["key"],
+                    "reason": "cleared",
+                    "value": None,
+                    "ours": hold["ours"],
+                    "ts": now_wall,
+                })
+            self._foreign_hold.clear()
+        self._persist_foreign_holds()
         self._write_fail_backoff.clear()
         self._write_backoff_conn_error.clear()
+        self._late_confirm.clear()
+        self._late_confirm_meta.clear()
         self.foreign_changes.clear()
         self._last_curve_write.clear()
         self.last_write_error = None
@@ -872,6 +1167,25 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             logger.info("Could not look up myUplink offset entities via WebSocket: %s", exc)
             return None
 
+    def pop_confirmed_writes(self) -> List[Dict[str, Any]]:
+        """Return and clear writes confirmed by read-back since last call."""
+        items = self._confirmed_writes_queue
+        self._confirmed_writes_queue = []
+        return items
+
+    async def call_notify_target(self, target: str, title: str, message: str) -> bool:
+        """v1.9.51 (#1): call a user-configured notify.* or script.* service."""
+        m = re.fullmatch(r"(script|notify)\.([a-z0-9_]+)", str(target or "").strip())
+        if not m or not self.is_connected_to_ha:
+            return False
+        domain, service = m.group(1), m.group(2)
+        await self._http(
+            "POST",
+            f"/services/{domain}/{service}",
+            {"title": title, "message": message},
+        )
+        return True
+
     async def create_notification(self, title: str, message: str, notification_id: str) -> bool:
         """v1.9.22: HA persistent notification (weekly report). Not a pump write."""
         if not self.is_connected_to_ha:
@@ -880,6 +1194,17 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             "POST",
             "/services/persistent_notification/create",
             {"title": title, "message": message, "notification_id": notification_id},
+        )
+        return True
+
+    async def dismiss_notification(self, notification_id: str) -> bool:
+        """v1.9.54: dismiss an HA persistent notification. Not a pump write."""
+        if not self.is_connected_to_ha:
+            return False
+        await self._http(
+            "POST",
+            "/services/persistent_notification/dismiss",
+            {"notification_id": notification_id},
         )
         return True
 

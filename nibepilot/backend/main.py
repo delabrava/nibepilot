@@ -24,24 +24,27 @@ _APP_ROOT = Path(__file__).resolve().parent.parent
 if str(_APP_ROOT) not in sys.path:
     sys.path.insert(0, str(_APP_ROOT))
 
-from backend.config_store import DEFAULT_CONFIG, ConfigStore
+from backend.config_store import DEFAULT_CONFIG, ConfigStore, export_config_defaults_for_client
 from backend.cop import InstantCopTracker, air_cop_mapped, counters_mapped
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.explain import explain_cycle
 from backend.engine.ctl_common import module_controls
+from backend.engine.heat_stop_watch import NOTIFICATION_ID as HEAT_STOP_NOTIFICATION_ID, HeatStopWatch
 from backend.engine.safety_validator import SafetyValidator
+from backend.engine.status_text import build_status, classify_safety_block
 from backend.entity_specs import (
+    can_control_hotwater,
     export_connection_profiles_for_client,
     export_entity_specs_for_client,
     gate_context_from_config,
     resolve_mapping_profile,
 )
+from backend.ha_common import _parse_float, has_full_backup_snapshot, valid_backup_hw_period
 from backend.ha_client import (
     NON_ACKABLE_ALARM_CODES,
     HomeAssistantClient,
     backup_snapshot_needs_fill,
-    backup_value_keys,
     merge_backup_snapshot,
 )
 from backend.history_store import HistoryStore
@@ -117,6 +120,16 @@ class NibePilotApp:
         # unavailable for a minute or two. Writes stay blocked, but the
         # "alarm status unknown" block is only logged if it outlasts this grace.
         self._alarm_grace_from: float = time.monotonic()
+        # v1.9.51 (#76/#1): external target fallback log gate & notify rate limit.
+        self._ext_target_fallback_logged: bool = False
+        self._write_notify_sent_ts: List[float] = []
+        self._pending_notify_tasks: set = set()
+        # v1.9.54: alert-only heat-stop watchdog (in memory, resets on restart).
+        self.heat_stop_watch = HeatStopWatch()
+        self._heat_stop_user_notified: bool = False
+        # v1.9.55: foreign-change persistent notification state per zone (1..4).
+        self._foreign_notify_state: Dict[int, Dict[str, Any]] = {}
+        self._foreign_seen_seq: int = 0
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -127,9 +140,56 @@ class NibePilotApp:
         if init_tz:
             set_default_timezone(init_tz)
         self.ha.set_state_dir(resolved_data_dir)
+        # v1.9.55: remember active foreign-change holds loaded from disk so
+        # already-sent alerts are dismissed without duplicates, while alerts
+        # that never succeeded before restart are retried on the next cycle.
+        _is_en_boot = str(self.config_store.get().get("language") or "sv").strip().lower() == "en"
+        for _hold in getattr(self.ha, "_foreign_hold", {}).values():
+            _key = str(_hold.get("key") or "")
+            if _key.startswith("curve_offset_s") and _key[-1:].isdigit():
+                _sys_idx = int(_key[-1])
+                if 1 <= _sys_idx <= 4:
+                    if _hold.get("notified", True):
+                        self._foreign_notify_state[_sys_idx] = {
+                            "notification_id": f"nibepilot_foreign_change_s{_sys_idx}",
+                            "title": "",
+                            "message": "",
+                            "sent": True,
+                            "last_attempt_ts": None,
+                            "user_notified": True,
+                            "_seq": 0,
+                        }
+                    else:
+                        _title, _msg = self._format_foreign_change_notification(
+                            _sys_idx,
+                            _hold.get("ours"),
+                            _hold.get("to"),
+                            float(_hold.get("pause_h", 0.75)),
+                            _is_en_boot,
+                            ours_v=_hold.get("ours"),
+                        )
+                        self._foreign_notify_state[_sys_idx] = {
+                            "notification_id": f"nibepilot_foreign_change_s{_sys_idx}",
+                            "title": _title,
+                            "message": _msg,
+                            "sent": False,
+                            "last_attempt_ts": None,
+                            "user_notified": False,
+                            "_seq": 0,
+                        }
 
         if not self.ha.is_connected_to_ha:
             self.history_store.seed_demo_if_empty()
+
+        # The virtual RMU-40 mirror was removed. Users who had it on get the
+        # notice once in the decision log; the cleaned config is already saved.
+        if getattr(self.config_store, "rmu40_removed_notice", False):
+            self.history_store.log_decision(
+                self.config_store.get().get("operation_mode", "simulation"),
+                "safety",
+                "RMU-40-spegling är borttagen ur NibePilot och har stängts av. Inomhusregleringen använder fortfarande din rumsgivare. Kontrollera att pumpens egen rumsgivare (BT50 / meny 5.2) och eventuell NibeGW-inställning för RMU-40 står som du vill.",
+                "The RMU-40 mirror was removed from NibePilot and has been turned off. Indoor control still uses your room sensor. Please check that the pump's own room sensor (BT50 / menu 5.2) and any NibeGW RMU-40 setting are configured as you want.",
+            )
 
     async def initialize(self) -> None:
         self.ha_info = await self.ha.fetch_ha_config()
@@ -281,7 +341,6 @@ class NibePilotApp:
                 "hotwater": {"enabled": False},
                 "vv_ai": {},
                 "fan": {"enabled": False, "applicable": False},
-                "rmu40": {"enabled": False},
                 "diagnostics": {},
                 "schedule": [],
                 "evaluation_failed": True,
@@ -340,7 +399,158 @@ class NibePilotApp:
             return None
         return await self.send_weekly_report(now)
 
+    async def _dispatch_write_notifications(self, cfg: Dict[str, Any], now_ts: Optional[float] = None) -> int:
+        """v1.9.51 (#1) / v1.9.55: notify configured script.*/notify.* only after confirmed read-back."""
+        confirmed = self.ha.pop_confirmed_writes() if hasattr(self.ha, "pop_confirmed_writes") else []
+        if not confirmed:
+            return 0
+        # v1.9.55 (Del A): drop confirmed writes where from and to are equal
+        # (numeric comparison when both parse as numbers, else string).
+        real_changes: List[Dict[str, Any]] = []
+        for entry in confirmed:
+            from_v = entry.get("from")
+            to_v = entry.get("to")
+            if from_v is not None and to_v is not None and HomeAssistantClient._states_match(from_v, to_v):
+                continue
+            real_changes.append(entry)
+        if not real_changes:
+            return 0
+        safety = cfg.get("safety") or {}
+        if not safety.get("write_notify_enabled"):
+            return 0
+        target = str(safety.get("write_notify_target") or "").strip()
+        if not re.fullmatch(r"(?:script|notify)\.[a-z0-9_]+", target):
+            return 0
+        now = float(now_ts if now_ts is not None else time.time())
+        max_per_h = max(1, min(30, int(safety.get("write_notify_max_per_hour", 6) or 6)))
+        self._write_notify_sent_ts = [ts for ts in self._write_notify_sent_ts if now - ts < 3600.0]
+        if len(self._write_notify_sent_ts) >= max_per_h:
+            return 0
+        lang = str(cfg.get("language") or "sv").strip().lower()
+        is_en = lang == "en"
+        item = real_changes[-1]
+        key = str(item.get("key") or item.get("entity_id") or "")
+        from_v = item.get("from")
+        to_v = str(item.get("to") or "")
+        labels_sv = {
+            "curve_offset_s1": "Kurvjustering S1",
+            "curve_offset_s2": "Kurvjustering S2",
+            "curve_offset_s3": "Kurvjustering S3",
+            "curve_offset_s4": "Kurvjustering S4",
+            "hotwater_demand_mode": "Varmvattenläge",
+            "hotwater_temp_lux": "Tillfällig lyx",
+            "hotwater_period": "VV-period",
+            "fan_speed_mode": "Fläktsteg",
+            "allow_heating_switch": "Tillåt värme",
+        }
+        labels_en = {
+            "curve_offset_s1": "Curve offset S1",
+            "curve_offset_s2": "Curve offset S2",
+            "curve_offset_s3": "Curve offset S3",
+            "curve_offset_s4": "Curve offset S4",
+            "hotwater_demand_mode": "Hot water mode",
+            "hotwater_temp_lux": "Temporary lux",
+            "hotwater_period": "HW period",
+            "fan_speed_mode": "Fan speed",
+            "allow_heating_switch": "Allow heating",
+        }
+        label = (labels_en if is_en else labels_sv).get(key, key)
+        if len(real_changes) > 1:
+            title = "NibePilot: Pump updated" if is_en else "NibePilot: Pumpen uppdaterad"
+            change_txt = f"{label}: {from_v} → {to_v}" if from_v is not None else f"{label}: {to_v}"
+            msg = f"{len(real_changes)} confirmed changes (latest: {change_txt})" if is_en else f"{len(real_changes)} bekräftade ändringar (senaste: {change_txt})"
+        else:
+            title = "NibePilot: Pump updated" if is_en else "NibePilot: Pumpen uppdaterad"
+            msg = f"{label}: {from_v} → {to_v}" if from_v is not None else f"{label}: {to_v}"
+        # v1.9.51 (#1): count every attempt (including timeouts/errors) against the hourly
+        # cap and dispatch outside the control cycle so slow scripts never stall control.
+        self._write_notify_sent_ts.append(now)
+
+        async def _send() -> None:
+            try:
+                await self.ha.call_notify_target(target, title, msg)
+            except Exception as exc:
+                logger.warning("Failed to send confirmed write notification to %s: %s", target, exc)
+
+        task = asyncio.create_task(_send())
+        self._pending_notify_tasks.add(task)
+        task.add_done_callback(self._pending_notify_tasks.discard)
+        return 1
+
+    async def _update_heat_stop_watch(
+        self,
+        cfg: Dict[str, Any],
+        telemetry: Dict[str, Any],
+        evaluation: Dict[str, Any],
+        now_ts: float,
+    ) -> None:
+        """v1.9.54: read-only alert when the pump stops heating for 2 hours.
+
+        Runs in active, simulation, and paused modes. Never writes to the pump,
+        never alters curve offsets, never counts against write_notify_max_per_hour,
+        and never aborts the control cycle if any step raises.
+        """
+        try:
+            safety = cfg.get("safety") or {}
+            enabled = bool(safety.get("heat_stop_alert_enabled", True))
+            res = self.heat_stop_watch.observe(telemetry, evaluation, now_ts=now_ts, enabled=enabled)
+            op_mode = str(cfg.get("operation_mode") or "simulation")
+            is_en = str(cfg.get("language") or "sv").strip().lower() == "en"
+
+            if res.get("started"):
+                self.history_store.log_decision(
+                    op_mode,
+                    "safety",
+                    f"{res['title_sv']}. {res['msg_sv']}",
+                    f"{res['title_en']}. {res['msg_en']}",
+                )
+                self._heat_stop_user_notified = False
+
+            if res.get("should_notify"):
+                title = str(res["title_en"] if is_en else res["title_sv"])
+                msg = str(res["msg_en"] if is_en else res["msg_sv"])
+                ok = False
+                try:
+                    ok = bool(await self.ha.create_notification(title, msg, HEAT_STOP_NOTIFICATION_ID))
+                except Exception as exc:
+                    logger.warning("Heat stop alert: failed to create HA notification: %s", exc)
+                    ok = False
+                self.heat_stop_watch.mark_notify_attempt(now_ts, ok)
+
+                if not self._heat_stop_user_notified and safety.get("write_notify_enabled"):
+                    target = str(safety.get("write_notify_target") or "").strip()
+                    if re.fullmatch(r"(?:script|notify)\.[a-z0-9_]+", target):
+                        self._heat_stop_user_notified = True
+
+                        async def _send_heat_stop() -> None:
+                            try:
+                                await self.ha.call_notify_target(target, title, msg)
+                            except Exception as exc:
+                                logger.warning("Heat stop alert: failed to send notification to %s: %s", target, exc)
+
+                        task = asyncio.create_task(_send_heat_stop())
+                        self._pending_notify_tasks.add(task)
+                        task.add_done_callback(self._pending_notify_tasks.discard)
+
+            if res.get("recovered"):
+                self.history_store.log_decision(
+                    op_mode,
+                    "safety",
+                    str(res.get("log_sv") or ""),
+                    str(res.get("log_en") or ""),
+                )
+                self._heat_stop_user_notified = False
+
+            if res.get("dismiss"):
+                try:
+                    await self.ha.dismiss_notification(HEAT_STOP_NOTIFICATION_ID)
+                except Exception as exc:
+                    logger.warning("Heat stop alert: failed to dismiss HA notification: %s", exc)
+        except Exception as exc:
+            logger.warning("Heat stop watch error: %s", exc)
+
     ALARM_STARTUP_GRACE_SEC = 180.0
+    FOREIGN_NOTIFY_RETRY_SEC = 600.0
 
     def _mark_alarm_startup_grace(self, telemetry: Dict[str, Any]) -> None:
         """v1.9.38: flag an unknown alarm status within ALARM_STARTUP_GRACE_SEC
@@ -361,6 +571,8 @@ class NibePilotApp:
             extras = extras or {}
             self._mark_alarm_startup_grace(telemetry)
             cfg = self._handle_new_verify_failures(cfg)
+            await self._process_foreign_change_notifications(cfg)
+            await self._dispatch_write_notifications(cfg)
             if (
                 cfg.get("safety", {}).get("acknowledged_alarm_codes")
                 and not telemetry.get("alarm_active")
@@ -404,7 +616,23 @@ class NibePilotApp:
             )
 
             telemetry["_compressor_starts"] = self._compressor_starts_signal(cfg)
+            telemetry["_outdoor_avg_24h"] = self._outdoor_avg_24h()
             evaluation = self._safe_evaluate(cfg, telemetry, weather_fc, price_slots)
+            evaluation.setdefault("hotwater", {})["controllable"] = can_control_hotwater(cfg)
+            indoor_ev = evaluation.get("indoor") or {}
+            if indoor_ev.get("target_s1_source") == "config_fallback":
+                if not self._ext_target_fallback_logged:
+                    ext_eid = str(indoor_ev.get("target_s1_entity") or "")
+                    fb_t = float(indoor_ev.get("target_s1") or (cfg.get("indoor") or {}).get("target_s1", 21.0))
+                    self.history_store.log_decision(
+                        cfg.get("operation_mode", "simulation"),
+                        "indoor",
+                        f"Måltemperatur från HA ({ext_eid}) saknas eller är ogiltig (15–25 °C) — använder NibePilots värde {fb_t:.1f} °C.",
+                        f"Target temperature from HA ({ext_eid}) is missing or invalid (15–25 °C) — using NibePilot value {fb_t:.1f} °C.",
+                    )
+                    self._ext_target_fallback_logged = True
+            else:
+                self._ext_target_fallback_logged = False
             await self._report_governor_trips(cfg, evaluation)
             # v1.9.15: always tell the UI and HA where the price came from.
             price_ev = evaluation.setdefault("price", {})
@@ -448,6 +676,7 @@ class NibePilotApp:
             now = time.time()
             comb = evaluation.get("combined", {})
             self._apply_house_watchdog(cfg, telemetry, evaluation)
+            await self._update_heat_stop_watch(cfg, telemetry, evaluation, now_ts=now)
 
             approved, saf_sv, saf_en, overrides = SafetyValidator.validate_cycle_writes(
                 cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=force_write
@@ -478,6 +707,9 @@ class NibePilotApp:
             evaluation["write_blocked"] = write_blocked_hard
             evaluation["write_block_reason_sv"] = saf_sv if write_blocked_hard else ""
             evaluation["write_block_reason_en"] = saf_en if write_blocked_hard else ""
+            evaluation["write_block"] = (
+                classify_safety_block(cfg, telemetry, evaluation) if write_blocked_hard else None
+            )
 
             wrote_physically = False
             if op_mode == "active" and not approved:
@@ -488,6 +720,7 @@ class NibePilotApp:
                     # State-Diff Guard inside apply_controls ensures ONLY changed registers are written!
                     self.ha.retry_only_eids = retry_only
                     try:
+                        cfg = await _ensure_hw_period_backup_before_stop(self, cfg, evaluation)
                         actions = await self.ha.apply_controls(cfg, evaluation)
                     finally:
                         self.ha.retry_only_eids = None
@@ -505,6 +738,9 @@ class NibePilotApp:
                         )
                     curve_blk_sv = str(getattr(self.ha, "last_apply_curve_block_sv", "") or "")
                     curve_blk_en = str(getattr(self.ha, "last_apply_curve_block_en", "") or "")
+                    blk_info = getattr(self.ha, "last_apply_curve_block_info", None)
+                    if not write_blocked_hard and isinstance(blk_info, dict):
+                        evaluation["write_block"] = blk_info
                     if curve_blk_sv:
                         if not write_blocked_hard:
                             evaluation["write_blocked"] = True
@@ -612,17 +848,38 @@ class NibePilotApp:
                 recorded_offset_s1=recorded_off,
             )
 
-            # v1.9.17: plain-language "what is happening now" for the UI.
-            now_sv, now_en = explain_cycle(
-                "active" if op_mode == "active" else "simulation",
-                telemetry,
-                evaluation,
-                [{"target": "x"}] if wrote_physically else None,
-                blocked_reason_sv=evaluation["write_block_reason_sv"],
-                blocked_reason_en=evaluation["write_block_reason_en"],
+            # v1.9.56: structured plain-language status for overview, HA sensor, and diagnostics.
+            mp_cur = resolve_mapping_profile(cfg)
+            status_ctx = {
+                "can_write": bool(mp_cur.get("auto_write_keys")),
+                "control_beta": mp_cur.get("control_beta") or "",
+                "wrote_physically": wrote_physically,
+                "has_price": (evaluation.get("price") or {}).get("current_price") is not None,
+                "heat_stop_active": bool(getattr(self.heat_stop_watch, "_active", False)),
+                "block": evaluation.get("write_block"),
+                "now_ts": now,
+                "time_zone": (cfg.get("location") or {}).get("time_zone"),
+            }
+            status_obj = build_status(op_mode, telemetry, evaluation, status_ctx)
+            evaluation["status"] = status_obj
+            evaluation["explain_sv"] = " ".join(
+                x for x in (
+                    status_obj["sv"]["headline"],
+                    status_obj["sv"]["mode_note"],
+                    status_obj["sv"]["why"],
+                    status_obj["sv"]["hotwater"],
+                    status_obj["sv"]["details"],
+                ) if x
             )
-            evaluation["explain_sv"] = now_sv
-            evaluation["explain_en"] = now_en
+            evaluation["explain_en"] = " ".join(
+                x for x in (
+                    status_obj["en"]["headline"],
+                    status_obj["en"]["mode_note"],
+                    status_obj["en"]["why"],
+                    status_obj["en"]["hotwater"],
+                    status_obj["en"]["details"],
+                ) if x
+            )
 
             evaluation["simulation_comparison"] = SafetyValidator.build_simulation_comparison(
                 cfg, telemetry, evaluation, approved, saf_sv, saf_en, wrote_physically
@@ -776,6 +1033,14 @@ class NibePilotApp:
             logger.info("Compressor health skipped: %s", exc)
         return adv
 
+    def _outdoor_avg_24h(self, now_ts: Optional[float] = None) -> Optional[float]:
+        """v1.9.46 (#85): 24 h outdoor mean for checking pump additive stop temp."""
+        try:
+            return self.history_store.outdoor_avg_24h(now_ts=now_ts)
+        except Exception as exc:  # optional safety refinement; never block a cycle
+            logger.info("Outdoor 24h average skipped: %s", exc)
+            return None
+
     def _compressor_starts_signal(self, cfg: Dict[str, Any], now_ts: Optional[float] = None) -> Dict[str, Any]:
         """v1.9.39: starts over the last 24 h against the pump's 7-14 day baseline."""
         try:
@@ -906,6 +1171,7 @@ class NibePilotApp:
         return {
             "app_version": APP_VERSION,
             "config": _sanitize_config_for_client(cfg_now),
+            "config_defaults": export_config_defaults_for_client(),
             "config_warnings": list(self.config_store.load_warnings),
             "pump_models": export_catalog_for_client(),
             "connection_profiles": export_connection_profiles_for_client(),
@@ -916,6 +1182,7 @@ class NibePilotApp:
                 "climate_systems": mp.get("climate_systems"),
                 "verified": bool(mp["verified"]),
                 "reason": mp["reason"],
+                "hotwater_controllable": can_control_hotwater(cfg_now, mp),
             },
             "entity_specs": export_entity_specs_for_client(),
             "ha_info": self.ha_info,
@@ -976,24 +1243,216 @@ class NibePilotApp:
                 f"Watchdog: indoor is back ({float(t_in):.1f} °C). Normal control again.",
             )
 
+    @staticmethod
+    def _format_foreign_change_notification(
+        sys_idx: int,
+        from_v: Any,
+        to_v: Any,
+        pause_h: float,
+        is_en: bool,
+        ours_v: Any = None,
+    ) -> Tuple[str, str]:
+        zone = f"S{sys_idx}"
+        return_v = from_v if ours_v is None else ours_v
+        if is_en:
+            title = "NibePilot: Curve offset changed outside NibePilot"
+            if pause_h > 0:
+                pause_min = max(1, int(round(pause_h * 60.0)))
+                msg = (
+                    f"{zone} changed from {from_v} to {to_v}, e.g. on the pump display, in myUplink or by an automation. "
+                    f"NibePilot will not control {zone} for the next {pause_min} minutes, or until the value is back at {return_v}. "
+                    "Save settings to resume immediately."
+                )
+            else:
+                msg = (
+                    f"{zone} changed from {from_v} to {to_v}, e.g. on the pump display, in myUplink or by an automation. "
+                    "NibePilot will resume control next cycle."
+                )
+            return title, msg
+        title = "NibePilot: Kurvjusteringen ändrades utanför NibePilot"
+        if pause_h > 0:
+            pause_min = max(1, int(round(pause_h * 60.0)))
+            msg = (
+                f"{zone} ändrades från {from_v} till {to_v}, t.ex. på pumpens display, i myUplink eller av en automation. "
+                f"NibePilot styr inte {zone} de närmaste {pause_min} minuterna, eller tills värdet är tillbaka på {return_v}. "
+                "Spara inställningarna för att fortsätta direkt."
+            )
+        else:
+            msg = (
+                f"{zone} ändrades från {from_v} till {to_v}, t.ex. på pumpens display, i myUplink eller av en automation. "
+                "NibePilot styr vidare vid nästa cykel."
+            )
+        return title, msg
+
     def _handle_new_foreign_changes(self, cfg: Dict[str, Any]) -> None:
-        """v1.9.17: log changes made outside NibePilot, once each."""
+        """v1.9.17 / v1.9.55: log changes made outside NibePilot, once each, and queue HA notification."""
         changes = list(getattr(self.ha, "foreign_changes", []) or [])
         seen_ts = getattr(self, "_foreign_seen_ts", 0)
-        new = [c for c in changes if int(c.get("ts", 0)) > seen_ts]
+        seen_seq = getattr(self, "_foreign_seen_seq", 0)
+        new = [
+            c for c in changes
+            if (int(c["_seq"]) > seen_seq if "_seq" in c else int(c.get("ts", 0)) > seen_ts)
+        ]
         if not new:
             return
-        self._foreign_seen_ts = max(int(c.get("ts", 0)) for c in new)
+        self._foreign_seen_ts = max([seen_ts] + [int(c.get("ts", 0)) for c in new])
+        seq_vals = [int(c["_seq"]) for c in new if "_seq" in c]
+        if seq_vals:
+            self._foreign_seen_seq = max([seen_seq] + seq_vals)
         mode = cfg.get("operation_mode", "simulation")
+        is_en = str(cfg.get("language") or "sv").strip().lower() == "en"
         for c in new:
             self.history_store.log_decision(mode, "safety", c.get("message_sv", ""), c.get("message_en", ""))
             # v1.9.39: the governor takes the pump's new value as its target.
             key = str(c.get("key") or "")
             if key.startswith("curve_offset_s") and key[-1:].isdigit():
+                sys_idx = int(key[-1])
                 try:
-                    self.engine.governor.sync(int(key[-1]), float(c.get("to")), float(c.get("ts") or time.time()))
+                    self.engine.governor.sync(sys_idx, float(c.get("to")), float(c.get("ts") or time.time()))
                 except (TypeError, ValueError):
                     pass
+                if mode == "active" and 1 <= sys_idx <= 4:
+                    try:
+                        pause_h = float(c.get("pause_h", 0.75))
+                    except (TypeError, ValueError):
+                        pause_h = 0.75
+                    if pause_h > 0:
+                        title, msg = self._format_foreign_change_notification(
+                            sys_idx,
+                            c.get("from"),
+                            c.get("to"),
+                            pause_h,
+                            is_en,
+                            ours_v=c.get("ours", c.get("from")),
+                        )
+                        self._foreign_notify_state[sys_idx] = {
+                            "notification_id": f"nibepilot_foreign_change_s{sys_idx}",
+                            "title": title,
+                            "message": msg,
+                            "sent": False,
+                            "last_attempt_ts": None,
+                            "user_notified": False,
+                            "_seq": int(c.get("_seq", 0)),
+                        }
+
+    async def _process_foreign_change_notifications(
+        self, cfg: Dict[str, Any], now_ts: Optional[float] = None
+    ) -> None:
+        """v1.9.55 (B2/B3): handle foreign-change release events and persistent HA notifications.
+
+        Errors never disrupt the control cycle. Retries failed create_notification calls
+        at most once every FOREIGN_NOTIFY_RETRY_SEC (10 min).
+        """
+        try:
+            now = float(now_ts if now_ts is not None else time.time())
+            mode = str(cfg.get("operation_mode") or "simulation")
+            releases = (
+                self.ha.pop_foreign_release_events()
+                if hasattr(self.ha, "pop_foreign_release_events")
+                else []
+            )
+            for ev in releases:
+                key = str(ev.get("key") or "")
+                sys_idx = int(key[-1]) if key.startswith("curve_offset_s") and key[-1:].isdigit() else 0
+                if ev.get("reason") == "returned":
+                    self.history_store.log_decision(
+                        mode,
+                        "safety",
+                        "Kurvjusteringen är tillbaka på NibePilots värde, styrningen fortsätter",
+                        "The curve offset is back at NibePilot's value, control resumes",
+                    )
+                    if 1 <= sys_idx <= 4 and ev.get("value") is not None:
+                        try:
+                            self.engine.governor.sync(sys_idx, float(ev["value"]), float(ev.get("ts") or now))
+                        except (TypeError, ValueError):
+                            pass
+                if 1 <= sys_idx <= 4:
+                    cur_st = self._foreign_notify_state.get(sys_idx)
+                    if cur_st is not None:
+                        ev_seq = ev.get("_seq")
+                        if ev_seq is None or int(cur_st.get("_seq", 0)) <= int(ev_seq):
+                            self._foreign_notify_state.pop(sys_idx, None)
+                            if cur_st.get("sent"):
+                                try:
+                                    await self.ha.dismiss_notification(cur_st["notification_id"])
+                                except Exception as exc:
+                                    logger.warning("Foreign change alert: failed to dismiss HA notification: %s", exc)
+                    elif ev.get("dismiss_always"):
+                        try:
+                            await self.ha.dismiss_notification(f"nibepilot_foreign_change_s{sys_idx}")
+                        except Exception as exc:
+                            logger.warning("Foreign change alert: failed to dismiss HA notification: %s", exc)
+
+            if not self._foreign_notify_state:
+                return
+            safety = cfg.get("safety") or {}
+            write_notify_on = bool(safety.get("write_notify_enabled"))
+            target = str(safety.get("write_notify_target") or "").strip()
+            valid_target = bool(write_notify_on and re.fullmatch(r"(?:script|notify)\.[a-z0-9_]+", target))
+            max_per_h = max(1, min(30, int(safety.get("write_notify_max_per_hour", 6) or 6)))
+
+            for sys_idx, st in list(self._foreign_notify_state.items()):
+                if st.get("sent"):
+                    continue
+                last_try = st.get("last_attempt_ts")
+                if last_try is not None and (now - float(last_try)) < self.FOREIGN_NOTIFY_RETRY_SEC:
+                    continue
+                st["last_attempt_ts"] = now
+                ok = False
+                try:
+                    ok = bool(
+                        await self.ha.create_notification(st["title"], st["message"], st["notification_id"])
+                    )
+                except Exception as exc:
+                    logger.warning("Foreign change alert: failed to create HA notification: %s", exc)
+                    ok = False
+                if ok:
+                    st["sent"] = True
+                    if hasattr(self.ha, "mark_foreign_hold_notified"):
+                        self.ha.mark_foreign_hold_notified(f"curve_offset_s{sys_idx}")
+
+                if not st.get("user_notified") and valid_target:
+                    self._write_notify_sent_ts = [ts for ts in self._write_notify_sent_ts if now - ts < 3600.0]
+                    if len(self._write_notify_sent_ts) < max_per_h:
+                        self._write_notify_sent_ts.append(now)
+                        st["user_notified"] = True
+                        n_title = st["title"]
+                        n_msg = st["message"]
+
+                        async def _send_foreign(t: str = target, ti: str = n_title, m: str = n_msg) -> None:
+                            try:
+                                await self.ha.call_notify_target(t, ti, m)
+                            except Exception as exc:
+                                logger.warning("Foreign change alert: failed to send notification to %s: %s", t, exc)
+
+                        task = asyncio.create_task(_send_foreign())
+                        self._pending_notify_tasks.add(task)
+                        task.add_done_callback(self._pending_notify_tasks.discard)
+        except Exception as exc:
+            logger.warning("Foreign change notification error: %s", exc)
+
+    async def _dismiss_foreign_change_notifications(self) -> None:
+        """v1.9.55 (B3): dismiss all active foreign-change notifications (e.g. on Save)."""
+        to_dismiss: List[str] = []
+        if hasattr(self.ha, "pop_foreign_release_events"):
+            for ev in self.ha.pop_foreign_release_events():
+                if ev.get("dismiss_always"):
+                    key = str(ev.get("key") or "")
+                    if key.startswith("curve_offset_s") and key[-1:].isdigit():
+                        nid = f"nibepilot_foreign_change_s{int(key[-1])}"
+                        if nid not in to_dismiss:
+                            to_dismiss.append(nid)
+        for st in list(self._foreign_notify_state.values()):
+            if st.get("sent"):
+                nid = str(st["notification_id"])
+                if nid not in to_dismiss:
+                    to_dismiss.append(nid)
+        for nid in to_dismiss:
+            try:
+                await self.ha.dismiss_notification(nid)
+            except Exception as exc:
+                logger.warning("Foreign change alert: failed to dismiss HA notification: %s", exc)
+        self._foreign_notify_state.clear()
 
     def _handle_new_verify_failures(self, cfg: Dict[str, Any]) -> Dict[str, Any]:
         """v1.9.17: log new read-back failures; a failure on the S-series
@@ -1062,7 +1521,10 @@ class NibePilotApp:
             "app_version": APP_VERSION,
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "mapping_profile": {k: mp.get(k) for k in ("id", "connection_type", "effective_series", "verified", "reason", "s_control_beta", "myuplink_control_beta")}
-            | {"auto_write_keys": list(mp.get("auto_write_keys") or ())},
+            | {
+                "auto_write_keys": list(mp.get("auto_write_keys") or ()),
+                "hotwater_controllable": can_control_hotwater(self.config_store.get(), mp),
+            },
             "config": cfg,
             "config_warnings": list(self.config_store.load_warnings),
             "entities": states,
@@ -1142,6 +1604,7 @@ class NibePilotApp:
                 "climate_systems": mp.get("climate_systems"),
                 "verified": bool(mp["verified"]),
                 "reason": mp["reason"],
+                "hotwater_controllable": can_control_hotwater(cfg_now, mp),
             },
             "telemetry": self.latest_telemetry,
             "evaluation": self.latest_evaluation,
@@ -1163,10 +1626,10 @@ async def _capture_backup_if_needed(app: "NibePilotApp", cfg: Dict[str, Any]) ->
         return cfg
     fresh = await app.ha.capture_pump_backup_snapshot(cfg)
     merged = merge_backup_snapshot(snap, fresh)
-    if backup_value_keys(merged) == backup_value_keys(snap):
+    if merged == snap:
         return cfg
     updated = app.config_store.update({"pump_backup_snapshot": merged})
-    first = not backup_value_keys(snap)
+    first = not has_full_backup_snapshot(snap)
     app.history_store.log_decision(
         "active",
         "safety",
@@ -1195,8 +1658,11 @@ async def _save_config_patch(app: "NibePilotApp", patch: Dict[str, Any]) -> Dict
         updated = app.config_store.update(patch)
         updated_ps = dict(updated.get("pump_settings") or {})
         app.ha.clear_write_backoff()
+        await app._dismiss_foreign_change_notifications()
         if prev_mode != "active" and updated.get("operation_mode") == "active":
             updated = await _capture_backup_if_needed(app, updated)
+        elif prev_mode == "active" and updated.get("operation_mode") == "active":
+            updated = await _capture_hw_period_backup_if_missing(app, updated)
         if prev_mode == "active" and updated.get("operation_mode") != "active":
             restore_block = SafetyValidator.restore_write_block_reason(
                 updated, require_active=False, telemetry=app.latest_telemetry
@@ -1247,6 +1713,85 @@ async def _save_config_patch(app: "NibePilotApp", patch: Dict[str, Any]) -> Dict
             }
             if changed_direct_ps:
                 await app.ha.apply_direct_pump_settings(updated, changed_direct_ps, app.latest_telemetry)
+    return updated
+
+
+async def _capture_hw_period_backup_if_missing(app: "NibePilotApp", cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Fill pump_backup_snapshot.hotwater_period when mapped during Active Control (never save <= 0)."""
+    if cfg.get("operation_mode") != "active" or not app.ha.is_connected_to_ha:
+        return cfg
+    hw_period_eid = str((cfg.get("entities") or {}).get("hotwater_period") or "").strip()
+    if not hw_period_eid:
+        return cfg
+    snap = dict(cfg.get("pump_backup_snapshot") or {})
+    if not has_full_backup_snapshot(snap):
+        logger.warning(
+            "Ingen full pumpbackup finns ännu vid sparning i Skarp drift — sparar ingen halv backup för VV Periodtid (47134) / "
+            "No full pump backup snapshot exists yet while saving in Active Control — skipping partial hotwater_period (47134) backup"
+        )
+        return cfg
+    if valid_backup_hw_period(snap) is not None:
+        return cfg
+    _, st_obj, _err = await app.ha._fetch_single_entity(hw_period_eid)
+    if st_obj is None:
+        return cfg
+    val = _parse_float(st_obj.get("state"))
+    if val is None or not math.isfinite(val) or val <= 0:
+        return cfg
+    snap["hotwater_period"] = round(val, 2)
+    updated = app.config_store.update({"pump_backup_snapshot": snap})
+    app.history_store.log_decision(
+        "active",
+        "safety",
+        f"Kompletterade backupen med VV Periodtid (47134) = {snap['hotwater_period']:g}.",
+        f"Filled the pump backup snapshot with hot water period (47134) = {snap['hotwater_period']:g}.",
+    )
+    return updated
+
+
+async def _ensure_hw_period_backup_before_stop(
+    app: "NibePilotApp", cfg: Dict[str, Any], evaluation: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Before Stop may write 0 to 47134, ensure a valid (> 0) baseline is persisted on disk.
+
+    If no full backup exists yet, mark the snapshot with partial_hw_period_only=True so
+    restore_safe_defaults still restores every other pump setting to defaults while also
+    restoring hotwater_period (47134) to the saved positive value.
+    """
+    hw = evaluation.get("hotwater") or {}
+    if not hw.get("enabled") or not hw.get("block_hw"):
+        return cfg
+    if not app.ha.is_connected_to_ha:
+        return cfg
+    snap = dict(cfg.get("pump_backup_snapshot") or {})
+    if valid_backup_hw_period(snap) is not None:
+        return cfg
+    hw_period_eid = str((cfg.get("entities") or {}).get("hotwater_period") or "").strip()
+    if not hw_period_eid:
+        return cfg
+    if not SafetyValidator.entity_target_allowed(
+        "hotwater_period",
+        hw_period_eid,
+        config=cfg,
+        entity_obj=app.ha._last_states_cache.get(hw_period_eid),
+    ):
+        return cfg
+    _, st_obj, _err = await app.ha._fetch_single_entity(hw_period_eid)
+    if st_obj is None:
+        return cfg
+    val = _parse_float(st_obj.get("state"))
+    if val is None or not math.isfinite(val) or val <= 0:
+        return cfg
+    if not has_full_backup_snapshot(snap):
+        snap["partial_hw_period_only"] = True
+    snap["hotwater_period"] = round(val, 2)
+    updated = app.config_store.update({"pump_backup_snapshot": snap})
+    app.history_store.log_decision(
+        "active",
+        "safety",
+        f"Sparade ursprungligt värde för VV Periodtid (47134) = {snap['hotwater_period']:g} före Stopp.",
+        f"Saved baseline Hot water period (47134) = {snap['hotwater_period']:g} before Stop.",
+    )
     return updated
 
 
@@ -1918,7 +2463,7 @@ async def route_request(
                     )
                     restored = await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
                     if restored:
-                        used_backup = bool(backup_value_keys(updated.get("pump_backup_snapshot")))
+                        used_backup = has_full_backup_snapshot(updated.get("pump_backup_snapshot"))
                         snapshot_note_sv = (
                             " (via senast verifierade snapshot-profilen, nuvarande profil overifierad)"
                             if via_snapshot
@@ -2009,7 +2554,11 @@ async def route_request(
 
     if path == "/api/backup/capture" and method == "POST":
         cfg_now = app.config_store.get()
+        old_hp = valid_backup_hw_period(cfg_now.get("pump_backup_snapshot"))
         snap = await app.ha.capture_pump_backup_snapshot(cfg_now)
+        snap["partial_hw_period_only"] = False
+        if valid_backup_hw_period(snap) is None and old_hp is not None:
+            snap["hotwater_period"] = old_hp
         updated = app.config_store.update({"pump_backup_snapshot": snap})
         app.history_store.log_decision(
             updated.get("operation_mode", "simulation"),
@@ -2027,7 +2576,7 @@ async def route_request(
     if path == "/api/backup/restore" and method == "POST":
         async with app._get_eval_lock():
             cfg_now = app.config_store.get()
-            if not cfg_now.get("pump_backup_snapshot"):
+            if not has_full_backup_snapshot(cfg_now.get("pump_backup_snapshot")):
                 return _json_response({"ok": False, "error": "No pump backup snapshot saved yet."}, status=400)
             block = SafetyValidator.restore_write_block_reason(
                 cfg_now,
@@ -2413,6 +2962,30 @@ async def route_request(
             extra_headers=['Content-Disposition: attachment; filename="nibepilot_telemetry_7d.csv"'],
         )
 
+    if path == "/api/export/decisions.csv" and method == "GET":
+        try:
+            hours = _parse_positive_int((query.get("hours") or ["168"])[0], "hours", max_val=8760)
+        except ValueError as exc:
+            return _json_response({"error": str(exc)}, status=400)
+        cfg = app.config_store.get()
+        tz_name = cfg.get("location", {}).get("time_zone")
+        secrets = [
+            s for s in (
+                (cfg.get("price") or {}).get("tibber_api_token"),
+                getattr(app.ha, "token", None),
+                os.environ.get("SUPERVISOR_TOKEN"),
+                os.environ.get("HA_TOKEN"),
+            )
+            if isinstance(s, str) and len(s.strip()) >= 4
+        ]
+        csv_text = app.history_store.export_decisions_csv(hours=hours, tz_name=tz_name, redact_secrets=secrets)
+        return _build_http_response(
+            200,
+            csv_text.encode("utf-8"),
+            "text/csv; charset=utf-8",
+            extra_headers=['Content-Disposition: attachment; filename="nibepilot_decisions_7d.csv"'],
+        )
+
     if path == "/api/logs" and method == "GET":
         try:
             limit = _parse_positive_int((query.get("limit") or ["60"])[0], "limit", max_val=5000)
@@ -2555,6 +3128,13 @@ async def serve(host: Optional[str] = None, port: int = 8099, data_dir: Optional
                     "safety",
                     f"Failsafe vid omstart/uppdatering: återställde pumpen ({detail}).",
                     f"Failsafe on restart/update: restored pump ({detail}).",
+                )
+            for skipped in getattr(app.ha, "restore_skipped_foreign", None) or []:
+                app.history_store.log_decision(
+                    "active",
+                    "safety",
+                    skipped["msg_sv"],
+                    skipped["msg_en"],
                 )
             if app.ha.restore_failures:
                 logger.warning("Shutdown restore incomplete: %s", app.ha.restore_failures)

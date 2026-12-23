@@ -72,6 +72,14 @@ _DM_START_EXPLICIT_RE = re.compile(
     r"|start.*(?:heating|compressor|kompressor).*(?:dm|gm|gradminut|degree))",
     re.IGNORECASE,
 )
+_DM_DIFF_ADD_EXCLUDE_PATTERN = (
+    r"freq|frekvens|(?<![a-z0-9])hz(?![a-z0-9])|cooling|kyl|current.?value|aktuellt.?v.rde"
+    r"|(?<![0-9])(?:43005|47206|40012|40018)(?![0-9])|hot.?gas|hetgas"
+)
+_DM_DIFF_ADD_EXPLICIT_RE = re.compile(
+    r"(?:(?<![0-9])48072(?![0-9])|dm.*diff.*add|diff.*start.*add|startdifferens.*tillsats|add.*heat.*diff)",
+    re.IGNORECASE,
+)
 
 
 def _spec(
@@ -217,6 +225,17 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         exclude_pattern=_DM_START_EXCLUDE_PATTERN,
         verified_registers={"f_series": ("47206",)},
     ),
+    "dm_diff_start_additive": _spec(
+        access="read",
+        domains=("number", "sensor"),
+        semantic_kind="dm_diff_start_additive",
+        expected_units=DM_UNITS,
+        forbidden_units=NON_DM_UNITS,
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
+        value_range=(10.0, 2000.0),
+        exclude_pattern=_DM_DIFF_ADD_EXCLUDE_PATTERN,
+        verified_registers={"f_series": ("48072",)},
+    ),
     "compressor_freq": _spec(
         access="read",
         domains=("sensor",),
@@ -244,7 +263,8 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "ppm", "bar"),
         forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
         value_range=(0.0, 100.0),
-        verified_registers={"f_series": ("43437", "43181"), "s_series": ("31103",)},  # 43181 = GP1 on F730/F750 (#61)
+        exclude_pattern=r"gp12|eb10\d.*gp12",
+        verified_registers={"f_series": ("43437", "43181"), "s_series": ("31103", "31637")},  # 43181 = F730/F750 (#61); 31637 = VVM S320/S325/S2125 (#58)
     ),
     "brine_pump_speed": _spec(
         access="read",
@@ -604,36 +624,19 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         semantic_kind="allow_heating",
         verified_registers={"f_series": ("47371",)},
     ),
-    "rmu40_sensor_s1": _temp_spec(
-        access="write",
-        domains=("number",),
-        write_domains=("number.",),
-        value_range=(-20.0, 50.0),
-        verified_registers={"f_series": ("10060",)},
-    ),
-    "rmu40_sensor_s2": _temp_spec(
-        access="write",
-        domains=("number",),
-        write_domains=("number.",),
-        value_range=(-20.0, 50.0),
-        verified_registers={"f_series": ("10160",)},
-    ),
-    "rmu40_sensor_s3": _temp_spec(
-        access="write",
-        domains=("number",),
-        write_domains=("number.",),
-        value_range=(-20.0, 50.0),
-        verified_registers={"f_series": ("10260",)},
-    ),
-    "rmu40_sensor_s4": _temp_spec(
-        access="write",
-        domains=("number",),
-        write_domains=("number.",),
-        value_range=(-20.0, 50.0),
-        verified_registers={"f_series": ("10360",)},
-    ),
 
     # House sensors & external entities
+    "indoor_target_s1": _spec(
+        access="read",
+        domains=("input_number", "number", "sensor"),
+        semantic_kind="temperature",
+        profile_scoped=False,
+        expected_units=TEMP_UNITS,
+        forbidden_units=NON_TEMP_UNITS | frozenset({"°f", "f"}),
+        expected_device_classes=("temperature",),
+        forbidden_device_classes=("power", "energy", "frequency", "humidity", "carbon_dioxide", "monetary", "pressure"),
+        value_range=(15.0, 25.0),
+    ),
     "price_sensor": _spec(
         access="read",
         domains=("sensor",),
@@ -876,12 +879,9 @@ ENTITY_GATE_REQUIREMENTS: Dict[str, str] = {
     "pump_power_sensor_2": "kräver luft/vatten",
     "compressor_state": "kräver on/off-kompressor",
     "compressor_freq": "kräver inverterkompressor",
-    "dm_start_heating": "kräver on/off-kompressor eller snabbstart",
-    "rmu40_sensor_s1": "kräver RMU-40 aktiverad",
-    "rmu40_sensor_s2": "kräver RMU-40 aktiverad + klimatsystem 2",
-    "rmu40_sensor_s3": "kräver RMU-40 aktiverad + klimatsystem 3",
-    "rmu40_sensor_s4": "kräver RMU-40 aktiverad + klimatsystem 4",
-    "hotwater_period": "kräver VV-AI + NibeGW",
+    "dm_start_heating": "kräver on/off-kompressor, snabbstart eller elpatronvakt",
+    "dm_diff_start_additive": "kräver elpatronvakt + NibeGW",
+    "hotwater_period": "kräver NibeGW",
     "hw_stop_eco": "kräver VV-AI",
     "hw_stop_normal": "kräver VV-AI",
     "hw_stop_lux": "kräver VV-AI",
@@ -896,7 +896,8 @@ ENTITY_GATE_REQUIREMENTS: Dict[str, str] = {
 # on", and the empty field itself already shows it. Gated-off keys (e.g.
 # S4 fields with one climate system) never appear here at all.
 OPTIONAL_ENTITY_KEYS: FrozenSet[str] = frozenset({
-    "dm_start_heating",       # valfri, on/off-kompressor eller snabbstart
+    "dm_start_heating",       # valfri, on/off-kompressor, snabbstart eller elpatronvakt
+    "dm_diff_start_additive", # valfri, elpatronvakt + NibeGW (saknas på F370/F470)
     "price_sensor",           # valfri
     "house_power_sensor",     # extern elmätare, additiv
     "pump_power_sensor",      # extern elmätare, additiv
@@ -935,8 +936,7 @@ def gate_context_from_config(
     Same inputs as the UI field conditions in frontend/js/forms.js
     (getActiveEntityDefs): pump type / compressor type from the stored
     profile with the pump-model catalog as fallback, climate systems,
-    boreholes, FLM flag, hot-water strategy, fast-start flag and the
-    RMU-40 toggle. Explicit overrides win (used by /api/discover, where
+    boreholes, FLM flag, hot-water strategy and fast-start flag. Explicit overrides win (used by /api/discover, where
     the request may ask for another model/connection than stored).
     """
     cfg = config if isinstance(config, dict) else {}
@@ -957,7 +957,7 @@ def gate_context_from_config(
 
     hw = cfg.get("hotwater") if isinstance(cfg.get("hotwater"), dict) else {}
     price = cfg.get("price") if isinstance(cfg.get("price"), dict) else {}
-    rmu = cfg.get("rmu40") if isinstance(cfg.get("rmu40"), dict) else {}
+    saf = cfg.get("safety") if isinstance(cfg.get("safety"), dict) else {}
     return {
         "pump_type": str(
             prof.get("pump_type") or spec.get("pump_type") or "ground"
@@ -973,14 +973,13 @@ def gate_context_from_config(
         "has_flm": bool(prof.get("has_flm", False)),
         "hw_strategy": str(hw.get("strategy") or "vv_ai").strip().lower(),
         "fast_start_dm_enabled": bool(price.get("fast_start_dm_enabled", False)),
-        "rmu_enabled": bool(rmu.get("enabled", False)),
+        "heater_guard_enabled": bool(saf.get("heater_guard_enabled", False)),
         "connection_type": str(
             connection_type or prof.get("connection_type") or "auto"
         ).strip().lower(),
         "pump_series": str(
             pump_series or prof.get("pump_series") or "auto"
         ).strip().lower(),
-        "supports_rmu40": True if not spec else bool(spec.get("supports_rmu40", True)),
     }
 
 
@@ -1005,25 +1004,9 @@ def entity_key_active(entity_key: str, gate_ctx: Optional[Dict[str, Any]] = None
         boreholes = 1
     # Same as UI hasVent: exhaust-air pump, or ground source with FLM.
     has_vent = ptype == "exhaust" or (ptype == "ground" and bool(ctx.get("has_flm")))
-    # Same as UI rmuEnabled: RMU-40 toggled on, local NibeGW, F-series,
-    # and a model that supports RMU-40.
-    rmu_ok = (
-        bool(ctx.get("rmu_enabled"))
-        and str(ctx.get("connection_type") or "").strip().lower() == "nibegw"
-        and str(ctx.get("pump_series") or "").strip().lower() != "s_series"
-        and ctx.get("supports_rmu40", True) is not False
-    )
     hw_vv_ai = str(ctx.get("hw_strategy") or "vv_ai").strip().lower() == "vv_ai"
     conn = str(ctx.get("connection_type") or "").strip().lower()
 
-    if key == "rmu40_sensor_s1":
-        return rmu_ok
-    if key == "rmu40_sensor_s2":
-        return rmu_ok and systems >= 2
-    if key == "rmu40_sensor_s3":
-        return rmu_ok and systems >= 3
-    if key == "rmu40_sensor_s4":
-        return rmu_ok and systems >= 4
     if key in {
         "supply_temp_s2", "calc_supply_s2", "curve_offset_s2",
         "heat_curve_write_s2", "room_sensor_use_s2",
@@ -1059,9 +1042,19 @@ def entity_key_active(entity_key: str, gate_ctx: Optional[Dict[str, Any]] = None
     if key == "compressor_freq":
         return cpr == "inverter"
     if key == "dm_start_heating":
-        return cpr == "on_off" or bool(ctx.get("fast_start_dm_enabled"))
+        return (
+            cpr == "on_off"
+            or bool(ctx.get("fast_start_dm_enabled"))
+            or bool(ctx.get("heater_guard_enabled"))
+        )
+    if key == "dm_diff_start_additive":
+        return (
+            bool(ctx.get("heater_guard_enabled"))
+            and conn == "nibegw"
+            and str(ctx.get("pump_series") or "").strip().lower() != "s_series"
+        )
     if key == "hotwater_period":
-        return hw_vv_ai and conn == "nibegw"
+        return conn == "nibegw"
     if key in {"hw_stop_eco", "hw_stop_normal", "hw_stop_lux"}:
         return hw_vv_ai
     return True
@@ -1141,6 +1134,14 @@ def validate_entity_candidate(
                 return False, "lacks DM/GM unit or explicit start-GM wording"
         return True, ""
 
+    if kind == "dm_diff_start_additive":
+        if strict_semantic:
+            has_dm_unit = unit in DM_UNITS
+            has_explicit = bool(_DM_DIFF_ADD_EXPLICIT_RE.search(text))
+            if not (has_dm_unit or has_explicit):
+                return False, "lacks DM/GM unit or explicit diff-start-add wording"
+        return True, ""
+
     if kind in ("degree_minutes", "degree_minutes_write"):
         if strict_semantic:
             has_dm_unit = unit in DM_UNITS
@@ -1181,6 +1182,8 @@ def validate_entity_candidate(
     if kind == "temperature" and strict_semantic:
         if dc == "temperature" or unit in TEMP_UNITS or "°" in unit:
             return True, ""
+        if entity_key == "indoor_target_s1":
+            return bool(re.search(r"temp|target|m.l|setpoint|b.rv|rum|room|inne|indoor", text)), "lacks temperature metadata"
         if entity_key.startswith(("indoor_temp_", "extra_room_")):
             return bool(re.search(r"temp|aqara|\brum\b|room|\binne\b|indoor", text)), "lacks temperature metadata"
         return bool(
@@ -1430,10 +1433,6 @@ _NIBEGW_AUTO_WRITE_KEYS: Tuple[str, ...] = (
     # summer-mode removal, and the backup restore when leaving Active
     # control). The automation never turns it OFF.
     "allow_heating_switch",
-    "rmu40_sensor_s1",
-    "rmu40_sensor_s2",
-    "rmu40_sensor_s3",
-    "rmu40_sensor_s4",
 )
 
 NEVER_WRITTEN_KEYS: FrozenSet[str] = frozenset({
@@ -1474,6 +1473,7 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "heat_curve_s1": ("47007",),
     "degree_minutes": ("43005",),
     "dm_start_heating": ("47206",),
+    "dm_diff_start_additive": ("48072",),
     "compressor_freq": ("43136", "41778"),
     "compressor_state": ("43427",),
     "supply_pump_speed": ("43437", "43181"),  # 43181 = charge pump GP1 on F730/F750 (#61)
@@ -1513,10 +1513,6 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "heat_energy_hw_cpr": ("44306",),
     "compressor_energy_total": ("43144",),
     "compressor_energy_hw": ("43305",),
-    "rmu40_sensor_s1": ("10060",),
-    "rmu40_sensor_s2": ("10160",),
-    "rmu40_sensor_s3": ("10260",),
-    "rmu40_sensor_s4": ("10360",),
     "room_sensor_use_s1": ("47394",),
     "room_sensor_use_s2": ("47393",),
     "room_sensor_use_s3": ("47392",),
@@ -1554,7 +1550,7 @@ _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "calc_supply_s1": ("31018",),
     "compressor_freq": ("31047", "31804"),
     "heater_power": ("31028",),
-    "supply_pump_speed": ("31103",),
+    "supply_pump_speed": ("31103", "31637"),  # 31637 = GP1 on VVM S320/S325/S2125 (#58)
     "brine_pump_speed": ("31105",),
     # v1.9.22: outdoor-unit / compressor-module BT16 (EB101 on VVM S/SMO S,
     # EP15/EP14 on S735) - never S135 (30363, exhaust-air recovery module);
@@ -1587,6 +1583,11 @@ _S_SERIES_ONLY_REGISTERS: FrozenSet[str] = frozenset({
     "40027", "40031", "40056", "40057", "40697", "40698", "40940", "40159", "40063",
 })
 _UNVERIFIED_BARE_REGISTERS: FrozenSet[str] = frozenset({"40159"})
+# v1.9.50 (#58): verified against yozik04/nibe nibe/data/*.json:
+# s320_s325.json and s2125.json expose 31637 as "Heating medium pump speed (GP1)".
+# smos40.json exposes 31637 as "Charge pump speed (EB101-GP12)" (NOT GP1), and
+# s1155_s1255/s1156_s1256/s735 do not have 31637 at all (only 31103).
+_S_GP1_31637_MODELS: FrozenSet[str] = frozenset({"f2050_vvm_s", "s2125_vvm_s"})
 
 CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
     "nibegw": {
@@ -1594,15 +1595,10 @@ CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "label_sv": "NibeGW / MODBUS40 (F-serie, lokal)",
         "label_en": "NibeGW / MODBUS40 (F-series, local)",
         "supported_series": ("f_series",),
-        "supports_rmu40": True,
         "supports_hw_period": True,
         "min_write_interval_min": 1.0,
         "writable_keys": _COMMON_WRITABLE_KEYS + (
             "hotwater_period",
-            "rmu40_sensor_s1",
-            "rmu40_sensor_s2",
-            "rmu40_sensor_s3",
-            "rmu40_sensor_s4",
         ),
         "auto_write_keys": _NIBEGW_AUTO_WRITE_KEYS,
         "alarm_domains": ("sensor",),
@@ -1613,7 +1609,6 @@ CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "label_sv": "Modbus TCP (S-serie, lokal)",
         "label_en": "Modbus TCP (S-series, local)",
         "supported_series": ("s_series",),
-        "supports_rmu40": False,
         "supports_hw_period": False,
         "min_write_interval_min": 1.0,
         "writable_keys": _COMMON_WRITABLE_KEYS,
@@ -1626,7 +1621,6 @@ CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "label_sv": "myUplink (Moln / Distans via HA)",
         "label_en": "myUplink (Cloud / Remote via HA)",
         "supported_series": ("f_series", "s_series"),
-        "supports_rmu40": False,
         "supports_hw_period": False,
         "min_write_interval_min": 15.0,
         "writable_keys": _COMMON_WRITABLE_KEYS,
@@ -1668,7 +1662,6 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             "climate_systems": None,
             "verified": False,
             "reason": "missing_pump_profile",
-            "supports_rmu40": False,
             "supports_hw_period": False,
             "min_write_interval_min": 15.0,
             "writable_keys": (),
@@ -1694,7 +1687,6 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             "climate_systems": climate_systems,
             "verified": False,
             "reason": "unknown_connection_type",
-            "supports_rmu40": False,
             "supports_hw_period": False,
             "min_write_interval_min": 15.0,
             "writable_keys": (),
@@ -1718,7 +1710,6 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
                 "climate_systems": climate_systems,
                 "verified": False,
                 "reason": mismatch_reason,
-                "supports_rmu40": False,
                 "supports_hw_period": False,
                 "min_write_interval_min": 15.0,
                 "writable_keys": (),
@@ -1733,7 +1724,6 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             "climate_systems": climate_systems,
             "verified": False,
             "reason": "series_connection_mismatch",
-            "supports_rmu40": False,
             "supports_hw_period": False,
             "min_write_interval_min": 15.0,
             "writable_keys": (),
@@ -1745,10 +1735,10 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "id": conn_type,
         "connection_type": conn_type,
         "effective_series": eff_series,
+        "model_id": mid,
         "climate_systems": climate_systems,
         "verified": True,
         "reason": "",
-        "supports_rmu40": bool(prof_def["supports_rmu40"]),
         "supports_hw_period": bool(prof_def["supports_hw_period"]),
         "min_write_interval_min": float(prof_def["min_write_interval_min"]),
         "writable_keys": prof_def["writable_keys"],
@@ -1763,6 +1753,31 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             else ""
         ),
     }
+
+
+HOTWATER_CONTROL_KEYS: Tuple[str, ...] = (
+    "hotwater_demand_mode",
+    "hotwater_temp_lux",
+    "hotwater_period",
+)
+
+
+def can_control_hotwater(
+    config: Optional[Dict[str, Any]],
+    mapping_profile: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Return True iff at least one hot-water write key is in the active
+    mapping profile's auto_write_keys AND mapped in config.entities."""
+    cfg = config if isinstance(config, dict) else {}
+    mp = mapping_profile if isinstance(mapping_profile, dict) else resolve_mapping_profile(cfg)
+    auto_keys = set(mp.get("auto_write_keys") or ())
+    entities = cfg.get("entities") or {}
+    if not isinstance(entities, dict):
+        return False
+    return any(
+        key in auto_keys and bool(str(entities.get(key) or "").strip())
+        for key in HOTWATER_CONTROL_KEYS
+    )
 
 
 # v1.9.17: S-series control beta. Opt-in only, Modbus TCP only, and only
@@ -1876,10 +1891,6 @@ _WRITE_SEMANTIC_PATTERNS: Dict[str, re.Pattern[str]] = {
     "hotwater_period": re.compile(r"period.*hw|hw.*period|period.*varmvatten|periodic.*interval", re.IGNORECASE),
     "fan_speed_mode": re.compile(r"fan|fl.kt|ventilation|(?<![a-z0-9])gq2(?![a-z0-9])", re.IGNORECASE),
     "allow_heating_switch": re.compile(r"allow.*heat|till.t.*v.rme", re.IGNORECASE),
-    "rmu40_sensor_s1": re.compile(r"rmu", re.IGNORECASE),
-    "rmu40_sensor_s2": re.compile(r"rmu", re.IGNORECASE),
-    "rmu40_sensor_s3": re.compile(r"rmu", re.IGNORECASE),
-    "rmu40_sensor_s4": re.compile(r"rmu", re.IGNORECASE),
 }
 
 
@@ -2040,6 +2051,12 @@ def validate_entity_for_profile(
             return False, f"NibeGW/F-series register in '{eid}' is not valid for modbus_tcp"
         if any(r in _UNVERIFIED_BARE_REGISTERS for r in reg5_hits):
             return False, f"unverified register in '{eid}' is not valid for modbus_tcp"
+        if entity_key == "supply_pump_speed" and "31637" in reg5_hits:
+            if "gp12" in text:
+                return False, f"register 31637 in '{eid}' is GP12 charge pump, not GP1"
+            prof_model = str(prof.get("model_id") or "").strip().lower()
+            if prof_model and prof_model != "custom" and prof_model not in _S_GP1_31637_MODELS:
+                return False, f"register 31637 is not GP1 on model '{prof_model}'"
         allowed_regs = (prof.get("verified_registers") or {}).get(entity_key) or ()
         if reg5_hits and allowed_regs and not any(r in allowed_regs for r in reg5_hits):
             return False, f"register {reg5_hits[0]} in '{eid}' does not match modbus_tcp '{entity_key}'"
@@ -2214,7 +2231,6 @@ def export_connection_profiles_for_client() -> Dict[str, Any]:
             "label_sv": p["label_sv"],
             "label_en": p["label_en"],
             "supported_series": list(p["supported_series"]),
-            "supports_rmu40": bool(p["supports_rmu40"]),
             "supports_hw_period": bool(p["supports_hw_period"]),
             "min_write_interval_min": float(p["min_write_interval_min"]),
             "writable_keys": list(p["writable_keys"]),

@@ -41,6 +41,7 @@ const np = {
   t: (k) => (k in dict ? dict[k] : k),
   fmt,
   hwModeName: (m) => m,
+  isHwControllable: () => true,
   escapeHtml: (s) => String(s),
   renderEnergyWindows: () => {},
 };

@@ -181,6 +181,7 @@
   function applyBootstrapData(boot) {
     const { state } = NP;
     state.config = boot.config;
+    if (boot.config_defaults) state.configDefaults = boot.config_defaults;
     if (boot.app_version) state.appVersion = boot.app_version;
     if (boot.pump_models) state.pumpModels = boot.pump_models;
     if (boot.connection_profiles) state.connectionProfiles = boot.connection_profiles;
@@ -506,6 +507,42 @@
       localStorage.setItem("nibepilot_mute_popups", state.muteAutoPopups ? "1" : "0");
     });
     document.addEventListener("click", (ev) => {
+      const resetBtn = ev.target.closest("[data-reset-field]");
+      if (resetBtn) {
+        ev.preventDefault();
+        const path = resetBtn.dataset.resetField;
+        const defVal = NP.getDefaultForPath ? NP.getDefaultForPath(path) : undefined;
+        if (defVal === undefined || !state.config) return;
+        NP.syncDraftToStateConfig();
+        setDeep(state.config, path, defVal);
+        const numEl = document.querySelector(`[data-cfg-num="${path}"]`);
+        if (numEl) {
+          numEl.value = String(defVal);
+          if (numEl.type === "range" && numEl.classList.contains("apple-range")) {
+            const minV = Number(numEl.min);
+            const maxV = Number(numEl.max);
+            const val = Number(numEl.value);
+            const pct = Math.max(0, Math.min(100, ((val - minV) / Math.max(1e-6, maxV - minV)) * 100));
+            numEl.style.setProperty("--pct", `${pct.toFixed(1)}%`);
+            const wrap = numEl.closest(".slider-field");
+            const badge = wrap && wrap.querySelector(".slider-val-badge");
+            if (badge) {
+              const digits = Number(numEl.dataset.digits || 0);
+              const sign = numEl.dataset.plus === "1" && val > 0 ? "+" : "";
+              const unit = numEl.dataset.unit || "";
+              badge.textContent = `${sign}${val.toFixed(digits)}${unit}`;
+            }
+          }
+          if (NP.refreshFieldDefaultRow) NP.refreshFieldDefaultRow(numEl);
+          if (path === "safety.min_total_offset" || path === "safety.max_total_offset") {
+            if (NP.refreshTotalOffsetRange) NP.refreshTotalOffsetRange();
+          }
+        } else {
+          NP.renderFormsFromConfig();
+          NP.renderAll();
+        }
+        return;
+      }
       const helpBtn = ev.target.closest("[data-help-key]");
       if (helpBtn) {
         ev.preventDefault();
@@ -523,7 +560,6 @@
         "hotwater.auto_luxury_enabled",
       ],
       "fan.enabled": ["fan.co2_enabled", "fan.humidity_enabled", "fan.low_cpr_enabled"],
-      "rmu40.enabled": ["rmu40.s1_enabled", "rmu40.s2_enabled", "rmu40.s3_enabled", "rmu40.s4_enabled"],
     };
 
     document.addEventListener("input", (ev) => {
@@ -531,6 +567,7 @@
       if (!el || !el.dataset) return;
       if (el.dataset.cfgNum || el.dataset.cfgStr) {
         markDirty(true);
+        if (NP.refreshFieldDefaultRow) NP.refreshFieldDefaultRow(el);
       }
       if (el.type === "range" && el.classList.contains("apple-range")) {
         const minV = Number(el.min);
@@ -545,6 +582,9 @@
           const sign = el.dataset.plus === "1" && val > 0 ? "+" : "";
           const unit = el.dataset.unit || "";
           badge.textContent = `${sign}${val.toFixed(digits)}${unit}`;
+        }
+        if (el.dataset.cfgNum === "safety.min_total_offset" || el.dataset.cfgNum === "safety.max_total_offset") {
+          if (NP.refreshTotalOffsetRange) NP.refreshTotalOffsetRange();
         }
       }
     });
@@ -600,15 +640,18 @@
               "price.source",
               "price.pricing_mode",
               "weather.source",
-              "rmu40.mode",
             ].includes(el.dataset.cfgStr)
           ) {
             NP.renderFormsFromConfig();
             NP.renderAll();
           } else if (el.dataset.cfgStr.startsWith("entities.")) {
             NP.renderEntitiesListOnly();
+          } else if (NP.refreshFieldDefaultRow) {
+            NP.refreshFieldDefaultRow(el);
           }
         }
+      } else if (el.dataset.cfgNum && NP.refreshFieldDefaultRow) {
+        NP.refreshFieldDefaultRow(el);
       }
     });
 
@@ -1060,9 +1103,6 @@
       if (spec && spec.id !== "custom" && spec.typical_compressor_kw) {
         patch.house_profile = { compressor_kw: spec.typical_compressor_kw };
       }
-      if (spec && !spec.supports_rmu40) {
-        patch.rmu40 = { enabled: false };
-      }
       // P2-2 (review): same save-time picker validation as the main
       // Save — the wizard's quick entities are free-text inputs too.
       // The wizard profile (not the saved one) classifies them.
@@ -1393,13 +1433,17 @@
     simBadge("badgePriceLive", ev.price);
 
     const hw = ev.hotwater || {};
-    setBadge("badgeHwLive", c.hotwater && c.hotwater.enabled, `${t("badge_active")} • ${hwModeName(hw.demand_mode || "normal")}`);
+    const hwCtrl = NP.isHwControllable();
+    if (!hwCtrl) {
+      setBadge("badgeHwLive", false, "");
+      const hwBadge = document.getElementById("badgeHwLive");
+      if (hwBadge) hwBadge.textContent = t("hw_controlled_by_pump");
+    } else {
+      setBadge("badgeHwLive", c.hotwater && c.hotwater.enabled, `${t("badge_active")} • ${hwModeName(hw.demand_mode || "normal")}`);
+    }
 
     const fan = ev.fan || {};
     setBadge("badgeFanLive", c.fan && c.fan.enabled, `${t("badge_active")} • ${fan.target_speed || "normal"}`);
-
-    const rmu = ev.rmu40 || {};
-    setBadge("badgeRmuLive", rmu.enabled, `${t("badge_active")} • ${rmu.mode === "nibegw_udp" ? "UDP" : "HA"}`);
 
     const renderStrip = (id, tiles) => {
       const el = document.getElementById(id);
@@ -1573,34 +1617,18 @@
       { label: state.lang === "en" ? "Fan Mode" : "Fläktläge", val: fan.target_speed || "normal", cls: "accent" },
     ]);
 
-    if (rmu.enabled) {
-      const systemsCount = Math.max(1, Math.min(4, Number((c.pump_profile && c.pump_profile.climate_systems) || 1)));
-      const rmuTiles = [];
-      for (let z = 1; z <= systemsCount; z++) {
-        const sEn = Boolean(rmu[`s${z}_enabled`]);
-        const sVal = rmu[`s${z}_temp`];
-        const sStat = rmu[`s${z}_status`];
-        rmuTiles.push({
-          label: `RMU-40 S${z}`,
-          val: sEn ? fmt(sVal, 1, " °C") : t("badge_off"),
-          cls: sStat === "ok" ? "green" : "",
-        });
-      }
-      rmuTiles.push({
-        label: state.lang === "en" ? "Transport" : "Metod",
-        val: rmu.mode === "nibegw_udp" ? "NibeGW UDP" : "HA Register",
-      });
-      renderStrip("rmuLiveStrip", rmuTiles);
-    } else {
-      const rmuEl = document.getElementById("rmuLiveStrip");
-      if (rmuEl) rmuEl.innerHTML = "";
-    }
-
     // 1. Tank Live Status Card (Top-Right on Hot Water tab)
     const hwPanel = document.getElementById("hwLiveSummaryPanel");
     if (hwPanel) {
       const hwCfg = c.hotwater || {};
-      const reason = state.lang === "en" ? hw.reason_en : hw.reason_sv;
+      const stObj = ev.status && (state.lang === "en" ? ev.status.en : ev.status.sv);
+      const reason = hwCtrl
+        ? ((stObj && stObj.hotwater) || (state.lang === "en" ? hw.reason_en : hw.reason_sv))
+        : ((stObj && stObj.hotwater) || t("hw_readonly_notice"));
+      const hwModeDisplay = hwCtrl ? hwModeName(hw.demand_mode || "normal") : t("hw_controlled_by_pump");
+      const hwSubDisplay = hwCtrl
+        ? (hw.target_temp_c ? `${escapeHtml(t("hw_target_temp"))}: ${escapeHtml(fmt(hw.target_temp_c, 0, " °C"))}` : (hwCfg.enabled ? escapeHtml(t("hw_active_control")) : escapeHtml(t("badge_off"))))
+        : escapeHtml(t("hw_readonly_sub"));
       hwPanel.innerHTML = `
         <div class="kpi-grid" style="margin-bottom: 12px;">
           <div class="kpi-box">
@@ -1615,8 +1643,8 @@
           </div>
           <div class="kpi-box">
             <div class="kpi-label">${state.lang === "en" ? "Active HW Mode" : "Aktivt varmvattenläge"}</div>
-            <div class="kpi-value">${escapeHtml(hwModeName(hw.demand_mode || "normal"))}</div>
-            <div class="kpi-sub">${hw.target_temp_c ? `${escapeHtml(t("hw_target_temp"))}: ${escapeHtml(fmt(hw.target_temp_c, 0, " °C"))}` : (hwCfg.enabled ? t("hw_active_control") : t("badge_off"))}</div>
+            <div class="kpi-value">${escapeHtml(hwModeDisplay)}</div>
+            <div class="kpi-sub">${hwSubDisplay}</div>
           </div>
           <div class="kpi-box">
             <div class="kpi-label">${state.lang === "en" ? "24h Hot Water Runtime" : "VV-drifttid senaste 24h"}</div>
@@ -1911,7 +1939,9 @@
       {
         label: t("kpi_hotwater"),
         val: fmt(tel.hotwater_top, 1, " °C"),
-        sub: `${hwModeName(hw.demand_mode || "normal")} (${hw.strategy === "vv_ai" ? "VV-AI" : t("lbl_price_part")})`,
+        sub: NP.isHwControllable()
+          ? `${hwModeName(hw.demand_mode || "normal")} (${hw.strategy === "vv_ai" ? "VV-AI" : t("lbl_price_part")})`
+          : t("hw_controlled_by_pump"),
       },
     );
 
@@ -2063,7 +2093,7 @@
   };
 
   NP.renderLiveViews = function renderLiveViews() {
-    const { state, t, fmt, hwModeName, escapeHtml } = NP;
+    const { state, t, hwModeName, escapeHtml } = NP;
     if (!state.config) return;
     const prof = state.config.pump_profile || {};
     document.getElementById("headerModelTitle").textContent = `NibePilot • ${String(prof.model_name || "F750").replace(/^Nibe\s+/i, "")}`;
@@ -2113,58 +2143,100 @@
     }
     const comb = ev.combined || {};
     const hw = ev.hotwater || {};
-    const pr = ev.price || {};
-    const tot = comb.offset_s1 !== undefined ? comb.offset_s1 : 0;
+    const tot = comb.offset_s1 !== undefined ? Number(comb.offset_s1) : 0;
     const isEn = state.lang === "en";
     const writeBlocked = Boolean(ev.write_blocked);
     const actualOff = tel.current_offset_s1 !== null && tel.current_offset_s1 !== undefined ? Number(tel.current_offset_s1) : null;
-    const shownCurve = writeBlocked && actualOff !== null ? actualOff : tot;
-    const blockedNote =
-      writeBlocked && actualOff !== null && Math.abs(actualOff - tot) >= 0.05
-        ? ` (${isEn ? "blocked, target" : "blockerad, önskad"} ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K)`
-        : (writeBlocked ? ` (${isEn ? "blocked" : "blockerad"})` : "");
-    const priceBit =
-      pr.current_price !== null && pr.current_price !== undefined
-        ? `${isEn ? "Price" : "Elpris"} ${fmt(pr.current_price, 2)} kr/kWh`
-        : "";
-    const shortParts = [
-      `${isEn ? "Curve" : "Kurva"} ${shownCurve >= 0 ? "+" : ""}${fmt(shownCurve, 1)} K${blockedNote}`,
-      priceBit,
-      `${t("lbl_hw_chip")} ${hwModeName(hw.demand_mode || "normal")}`,
-    ].filter(Boolean);
-    document.getElementById("decisionSummaryText").textContent = shortParts.join(" · ");
-    // v1.9.17: "what is happening now" in plain language (from the backend).
+    const stLang = ev.status && (isEn ? ev.status.en : ev.status.sv);
+
+    // v1.9.56: plain-language headline + optional mode note, why/hotwater lines, and muted details row.
+    const summaryEl = document.getElementById("decisionSummaryText");
+    if (summaryEl) {
+      summaryEl.textContent = "";
+      const hlTxt = (stLang && stLang.headline) || "";
+      summaryEl.appendChild(document.createTextNode(hlTxt));
+      const modeNote = (stLang && stLang.mode_note) || "";
+      if (modeNote) {
+        const noteSpan = document.createElement("span");
+        noteSpan.className = "decision-mode-note";
+        noteSpan.textContent = modeNote;
+        summaryEl.appendChild(noteSpan);
+      }
+    }
     const nowEl = document.getElementById("decisionNowText");
     if (nowEl) {
-      const nowTxt = (isEn ? ev.explain_en : ev.explain_sv) || "";
-      nowEl.textContent = nowTxt;
-      nowEl.hidden = !nowTxt;
+      nowEl.textContent = "";
+      const whyTxt = (stLang && stLang.why) || "";
+      const hwTxt = (stLang && stLang.hotwater) || "";
+      if (whyTxt) {
+        const whyDiv = document.createElement("div");
+        whyDiv.className = "decision-why";
+        whyDiv.textContent = whyTxt;
+        nowEl.appendChild(whyDiv);
+      }
+      if (hwTxt) {
+        const hwDiv = document.createElement("div");
+        hwDiv.className = "decision-hw";
+        hwDiv.textContent = hwTxt;
+        nowEl.appendChild(hwDiv);
+      }
+      nowEl.hidden = !whyTxt && !hwTxt;
+    }
+    const detailsEl = document.getElementById("decisionDetailsText");
+    if (detailsEl) {
+      const detTxt = (stLang && stLang.details) || "";
+      detailsEl.textContent = detTxt;
+      detailsEl.hidden = !detTxt;
     }
     renderDecisionModules();
 
-    const ind = (ev.indoor && ev.indoor.offset_s1) || 0;
-    const wea = (ev.weather && ev.weather.offset) || 0;
-    const pri = (ev.price && ev.price.offset) || 0;
+    // v1.9.56 (A6): chips use post-guard values so Base + parts always equal Calculated.
+    const fmtChip = (val, signed = true, wholeIfStep1 = false) => {
+      const num = Number(val);
+      if (!Number.isFinite(num)) return "0";
+      const step = Number(comb.effective_offset_step_s1 || 1);
+      const isZero = Math.abs(num) < 0.05;
+      if (isZero) return "0";
+      let txt;
+      if (wholeIfStep1 && step >= 0.99 && Math.abs(num - Math.round(num)) < 0.05) {
+        const ri = Math.round(num);
+        txt = signed ? (ri > 0 ? `+${ri}` : `\u2212${Math.abs(ri)}`) : String(ri);
+      } else {
+        const fixed = Math.abs(num).toFixed(1);
+        const sign = num < 0 ? "\u2212" : (signed ? "+" : "");
+        txt = `${sign}${fixed}`;
+      }
+      return isEn ? txt : txt.replace(".", ",");
+    };
+
+    const ind = comb.indoor_applied_s1 !== undefined ? Number(comb.indoor_applied_s1) : Number((ev.indoor && ev.indoor.offset_s1) || 0);
+    const wea = comb.weather_applied !== undefined ? Number(comb.weather_applied) : Number((ev.weather && ev.weather.offset) || 0);
+    const pri = comb.price_applied !== undefined ? Number(comb.price_applied) : Number((ev.price && ev.price.offset) || 0);
+    const guardAdj = Number(comb.away_curve_adj || 0) + Number(comb.peak_curve_adj || 0);
     const baseOff =
       comb.base_offset_s1 !== undefined
-        ? comb.base_offset_s1
-        : (state.config.pump_settings && state.config.pump_settings.base_offset_s1) || 0;
+        ? Number(comb.base_offset_s1)
+        : Number((state.config.pump_settings && state.config.pump_settings.base_offset_s1) || 0);
+    const calcOff = comb.raw_s1 !== undefined ? Number(comb.raw_s1) : tot;
+    const hasActualOff = actualOff !== null && Number.isFinite(actualOff);
+    const curveNowTxt = hasActualOff ? fmtChip(actualOff, true, true) : "\u2013";
+    const calcLbl = comb.limited ? t("lbl_calculated_limit_part") : t("lbl_calculated_part");
 
     let chipsHtml = "";
-    if (Math.abs(baseOff) >= 0.1) {
-      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_base_part"))}: ${baseOff >= 0 ? "+" : ""}${fmt(baseOff, 1)}</span>`;
+    if (Math.abs(baseOff) >= 0.05) {
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_base_part"))} ${escapeHtml(fmtChip(baseOff))}</span>`;
     }
     if (state.config.indoor && state.config.indoor.enabled) {
-      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_indoor_part"))}: ${ind >= 0 ? "+" : ""}${fmt(ind, 1)}</span>`;
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_indoor_part"))} ${escapeHtml(fmtChip(ind))}</span>`;
     }
     // fork 1.9.41.6: a simulated part gets its own dashed chip and is not
     // part of the total.
     const partChip = (lblKey, part, val) => {
       if (part && part.simulated) {
         const sv = Number(part.sim_offset || 0);
-        return `<span class="chip chip-sim" title="${escapeHtml(t("sim_not_written"))}">${escapeHtml(t(lblKey))} (${escapeHtml(t("badge_sim").toLowerCase())}): ${sv >= 0 ? "+" : ""}${fmt(sv, 1)}</span>`;
+        return `<span class="chip chip-sim" title="${escapeHtml(t("sim_not_written"))}">${escapeHtml(t(lblKey))} (${escapeHtml(t("badge_sim").toLowerCase())}) ${escapeHtml(fmtChip(sv))}</span>`;
       }
-      return `<span class="chip">${escapeHtml(t(lblKey))}: ${val >= 0 ? "+" : ""}${fmt(val, 1)}</span>`;
+      return `<span class="chip">${escapeHtml(t(lblKey))} ${escapeHtml(fmtChip(val))}</span>`;
     };
     if (state.config.weather && state.config.weather.enabled) {
       chipsHtml += partChip("lbl_weather_part", ev.weather, wea);
@@ -2172,7 +2244,19 @@
     if (state.config.price && state.config.price.enabled) {
       chipsHtml += partChip("lbl_price_part", ev.price, pri);
     }
-    chipsHtml += `<span class="chip chip-total">${escapeHtml(t("lbl_total_offset"))}: ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K</span>`;
+    if (Math.abs(guardAdj) >= 0.05) {
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_guard_part"))} ${escapeHtml(fmtChip(guardAdj))}</span>`;
+    }
+    chipsHtml += `<span class="chip chip-total">${escapeHtml(calcLbl)} ${escapeHtml(fmtChip(calcOff))}</span>`;
+    chipsHtml += `<span class="chip chip-total">${escapeHtml(t("lbl_curve_now_part"))} ${escapeHtml(curveNowTxt)}</span>`;
+    const govWait = comb.governor_waiting !== null && comb.governor_waiting !== undefined ? Number(comb.governor_waiting) : null;
+    const headingTarget =
+      hasActualOff && Math.abs(actualOff - tot) >= 0.05
+        ? tot
+        : (hasActualOff && govWait !== null && Number.isFinite(govWait) && Math.abs(govWait - actualOff) >= 0.05 ? govWait : null);
+    if (state.config.operation_mode === "active" && !writeBlocked && headingTarget !== null) {
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_heading_to_part"))} ${escapeHtml(fmtChip(headingTarget, true, true))}</span>`;
+    }
     if (writeBlocked) {
       chipsHtml += `<span class="chip chip-guard" style="border-color: var(--red, #ff453a); color: var(--red, #ff453a);">⛔ ${escapeHtml(isEn ? "Writes blocked" : "Skrivning blockerad")}</span>`;
     }
@@ -2180,11 +2264,11 @@
     for (let z = 2; z <= systemsCount; z++) {
       const zOff = comb[`offset_s${z}`];
       if (zOff !== null && zOff !== undefined) {
-        chipsHtml += `<span class="chip chip-total">S${z}: ${zOff >= 0 ? "+" : ""}${fmt(zOff, 1)} K</span>`;
+        chipsHtml += `<span class="chip chip-total">S${z}: ${escapeHtml(fmtChip(zOff, true, true))} K</span>`;
       }
     }
     chipsHtml += `<span class="chip" style="border-color: #ff9f0a; color: #ff9f0a;">${escapeHtml(t("lbl_hw_chip"))}: ${escapeHtml(
-      hwModeName(hw.demand_mode || "normal")
+      NP.isHwControllable() ? hwModeName(hw.demand_mode || "normal") : t("hw_controlled_by_pump")
     )}</span>`;
     if (comb.away_mode_active) {
       chipsHtml += `<span class="chip" style="border-color: var(--amber); color: var(--amber);">🧳 ${escapeHtml(t("qm_away_title"))}</span>`;

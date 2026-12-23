@@ -350,8 +350,8 @@ class TestStepCapWindV1937(unittest.TestCase):
         self.assertGreater(full_ramp["weather"]["wind_component"], mid_ramp["weather"]["wind_component"])
 
         sv, en = explain_cycle("simulation", tel, full_ramp)
-        self.assertIn("vind 9,0 m/s", sv)
-        self.assertIn("wind 9.0 m/s", en)
+        self.assertIn("Det blåser 9 m/s", sv)
+        self.assertIn("Wind is 9 m/s", en)
 
     def test_unavailable_vs_stale_outdoor_sensor_messages(self) -> None:
         now = datetime.now(timezone.utc)
@@ -596,8 +596,8 @@ class TestStepCapWindV1937(unittest.TestCase):
         self.assertNotIn(eid, ha._write_fail_backoff)
         self.assertEqual(ha._known_values[eid], "3.0")
 
-        # After > 5 min (301s), an outside change DOES trigger foreign_change & 6h pause
-        ha._own_write_at[eid] = _t.monotonic() - 301.0
+        # After the grace (10 min since 1.9.42, #82), an outside change DOES trigger foreign_change & 6h pause
+        ha._own_write_at[eid] = _t.monotonic() - (ha.FOREIGN_WRITE_GRACE_SEC + 1.0)
         found_later = ha.detect_foreign_changes(cfg, {eid: {"entity_id": eid, "state": "2"}})
         self.assertEqual(len(found_later), 1)
         self.assertIn(eid, ha._write_fail_backoff)
@@ -631,16 +631,15 @@ class TestStepCapWindV1937(unittest.TestCase):
             "combined": {"auto_heating_enabled": True, "offset_s1": 2.5},
             "hotwater": {},
             "fan": {},
-            "rmu40": {},
         }
         actions = asyncio.run(ha.apply_controls(cfg, ev))
         self.assertEqual(len(posted), 1)
         self.assertEqual(posted[0]["value"], 3.0)
-        self.assertEqual(actions, [{"target": eid, "value": "3.0"}])
+        self.assertEqual(actions, [{"target": eid, "value": "3.0", "key": "curve_offset_s1"}])
         self.assertEqual(ev["combined"]["offset_s1"], 3.0)
         sv, en = explain_cycle("active", {"current_offset_s1": 2.0}, ev, actions)
-        self.assertIn("+3,0 K", sv)
-        self.assertIn("+3.0 K", en)
+        self.assertIn("Ändrade kurvan från +2 till +3.", sv)
+        self.assertIn("Changed the curve from +2 to +3.", en)
 
     def test_daily_caps_persist_across_restart_and_failsafe_uses_base_offset(self) -> None:
         with tempfile.TemporaryDirectory() as d:

@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-import ipaddress
 import math
 import re
-import socket
 import time
 from typing import Any, Dict, List, Optional
 
@@ -16,11 +14,11 @@ from backend.entity_specs import (
     MYUPLINK_BETA_VERIFY_GIVE_UP_SEC,
     MANUAL_WRITE_KEYS,
     MANUAL_WRITE_MAX_DELTA,
+    can_control_hotwater,
     manual_write_profile_ok,
     manual_write_scope,
     resolve_mapping_profile,
 )
-from backend.pump_models import model_supports_rmu40
 from backend.ha_common import (  # noqa: F401
     _WRITE_CTX,
     _is_connection_write_error,
@@ -28,7 +26,9 @@ from backend.ha_common import (  # noqa: F401
     _record_snapshot_profile,
     backup_read_plan,
     backup_value_keys,
+    has_full_backup_snapshot,
     logger,
+    valid_backup_hw_period,
 )
 
 
@@ -40,6 +40,7 @@ class ControlsMixin:
         self.last_apply_any_failed = False
         self.last_apply_curve_block_sv = ""
         self.last_apply_curve_block_en = ""
+        self.last_apply_curve_block_info: Optional[Dict[str, Any]] = None
         actions: List[Dict[str, str]] = []
         op_mode = config.get("operation_mode", "simulation")
         # Hard server-side lock: NEVER write to Home Assistant outside Active Control or when external controller is active
@@ -68,19 +69,19 @@ class ControlsMixin:
             blocked_zones = {int(z) for z in (comb.get("curve_blocked_zones") or [])}
             if auto_heat and 1 not in blocked_zones and target_s1 is not None and abs(self._sim_offset_s1 - float(target_s1)) >= 0.05:
                 self._sim_offset_s1 = float(target_s1)
-                actions.append({"target": "curve_offset_s1", "value": str(target_s1)})
+                actions.append({"target": "curve_offset_s1", "value": str(target_s1), "key": "curve_offset_s1"})
             if auto_heat and 2 not in blocked_zones and target_s2 is not None and abs(self._sim_offset_s2 - float(target_s2)) >= 0.05:
                 self._sim_offset_s2 = float(target_s2)
-                actions.append({"target": "curve_offset_s2", "value": str(target_s2)})
+                actions.append({"target": "curve_offset_s2", "value": str(target_s2), "key": "curve_offset_s2"})
             if auto_heat and 3 not in blocked_zones and target_s3 is not None and abs(self._sim_offset_s3 - float(target_s3)) >= 0.05:
                 self._sim_offset_s3 = float(target_s3)
-                actions.append({"target": "curve_offset_s3", "value": str(target_s3)})
+                actions.append({"target": "curve_offset_s3", "value": str(target_s3), "key": "curve_offset_s3"})
             if auto_heat and 4 not in blocked_zones and target_s4 is not None and abs(self._sim_offset_s4 - float(target_s4)) >= 0.05:
                 self._sim_offset_s4 = float(target_s4)
-                actions.append({"target": "curve_offset_s4", "value": str(target_s4)})
+                actions.append({"target": "curve_offset_s4", "value": str(target_s4), "key": "curve_offset_s4"})
             if dm_override is not None and abs(self._sim_dm - float(dm_override)) >= 0.5:
                 self._sim_dm = float(dm_override)
-                actions.append({"target": "degree_minutes", "value": str(dm_override)})
+                actions.append({"target": "degree_minutes", "value": str(dm_override), "key": "degree_minutes_write"})
             if hw.get("enabled"):
                 self._sim_hw_mode = hw.get("demand_mode", "normal")
                 self._sim_temp_lux = bool(hw.get("trigger_temp_lux", False))
@@ -113,9 +114,25 @@ class ControlsMixin:
                 if not self._is_intentional_write_pause(backoff):
                     any_skipped = True
                     retry_eids.add(eid)
+                    if entity_key == "curve_offset_s1":
+                        self.last_apply_curve_block_info = {"scope": "curve", "code": "write_failed", "args": {}}
                 elif entity_key == "curve_offset_s1":
                     reason = str(backoff[2] or "")
                     if reason == "foreign_change":
+                        hold = getattr(self, "_foreign_hold", {}).get(eid)
+                        if hold and now_mono < float(hold.get("until", 0.0)):
+                            rem_min = max(1, int(round((float(hold["until"]) - now_mono) / 60.0)))
+                        else:
+                            try:
+                                cfg_ph = float((config.get("safety") or {}).get("foreign_change_pause_hours", 0.75))
+                            except (TypeError, ValueError):
+                                cfg_ph = 0.75
+                            rem_min = max(1, int(round(cfg_ph * 60.0)))
+                        self.last_apply_curve_block_info = {
+                            "scope": "curve",
+                            "code": "foreign",
+                            "args": {"minutes": rem_min},
+                        }
                         self.last_apply_curve_block_sv = (
                             "Pausad p.g.a. extern ändring av kurvjusteringen (spara inställningarna för att återuppta direkt)."
                         )
@@ -123,6 +140,7 @@ class ControlsMixin:
                             "Paused due to external curve offset change (save settings to resume immediately)."
                         )
                     else:
+                        self.last_apply_curve_block_info = {"scope": "curve", "code": "verify", "args": {}}
                         self.last_apply_curve_block_sv = f"Pausad efter verifieringsfel ({reason})."
                         self.last_apply_curve_block_en = f"Paused after verification failure ({reason})."
                 return False
@@ -141,6 +159,7 @@ class ControlsMixin:
                         logger.warning(msg)
                     self.last_write_error = msg
                     if entity_key == "curve_offset_s1":
+                        self.last_apply_curve_block_info = {"scope": "curve", "code": "smart_price", "args": {}}
                         self.last_apply_curve_block_sv = msg
                         self.last_apply_curve_block_en = (
                             f"myUplink beta: Smart Price Adaption is active ({sp}). Disable it in pump or myUplink."
@@ -165,6 +184,13 @@ class ControlsMixin:
                 if entity_key == "curve_offset_s1":
                     self.last_apply_curve_block_sv = fb_txt[0] if fb_txt else f"Dygnstak nått: {cap_reason}"
                     self.last_apply_curve_block_en = fb_txt[1] if fb_txt else f"Daily write cap reached: {cap_reason}"
+                    ps_base = float((config.get("pump_settings") or {}).get("base_offset_s1", 0.0))
+                    fb_val = (self._caps_today().get("fallback") or {}).get(eid)
+                    if fb_val is not None and abs(float(fb_val) - ps_base) < 0.05:
+                        self.last_apply_curve_block_info = {"scope": "curve", "code": "cap_base", "args": {"value": ps_base}}
+                    else:
+                        cur_s = fb_val if fb_val is not None else self._cached_float(eid)
+                        self.last_apply_curve_block_info = {"scope": "curve", "code": "cap_stuck", "args": {"value": cur_s if cur_s is not None else ps_base}}
                 any_policy_block = True
                 return False
             prev_num = self._cap_baseline(eid)
@@ -184,7 +210,10 @@ class ControlsMixin:
                         self._known_values[eid] = str(cached)
                 if changed and record_action:
                     logged_val = str(written_num) if (written_num is not None and new_num is not None) else value_desc
-                    actions.append({"target": eid, "value": logged_val})
+                    act: Dict[str, str] = {"target": eid, "value": logged_val}
+                    if entity_key:
+                        act["key"] = entity_key
+                    actions.append(act)
                 return changed
             except Exception as exc:
                 any_failed = True
@@ -202,6 +231,8 @@ class ControlsMixin:
                 else:
                     self._write_backoff_conn_error.discard(eid)
                 self.last_write_error = f"Write failed ({eid} = {value_desc}): {err_str}"
+                if entity_key == "curve_offset_s1":
+                    self.last_apply_curve_block_info = {"scope": "curve", "code": "write_failed", "args": {}}
                 hint = ""
                 if "500" in err_str or "403" in err_str:
                     hint = " [Hint: check HA Core log, entity min/max, NibeGW write port, or myUplink Premium Manage]"
@@ -239,6 +270,14 @@ class ControlsMixin:
                         self.last_write_error = step_block[0]
                         if sys_idx == 1:
                             self.last_apply_curve_block_sv, self.last_apply_curve_block_en = step_block
+                            s_attrs = (self._last_states_cache.get(eid) or {}).get("attributes") or {}
+                            s_step = _parse_float(s_attrs.get("step")) or 1.0
+                            s_lim = float((config.get("safety") or {}).get("max_offset_change_per_write", 0.5) or 0.5)
+                            self.last_apply_curve_block_info = {
+                                "scope": "curve",
+                                "code": "step",
+                                "args": {"step": s_step, "limit": s_lim},
+                            }
                         any_policy_block = True
                         continue
                     if await _try_write(
@@ -264,12 +303,76 @@ class ControlsMixin:
             )
 
         # 4. Hot water temporary luxury, period block (47134) & demand mode (47041)
-        if hw.get("enabled"):
-            hw_period_eid = ent.get("hotwater_period", "")
-            period_ok = SafetyValidator.entity_target_allowed(
-                "hotwater_period", hw_period_eid, config=config, entity_obj=self._last_states_cache.get(hw_period_eid)
+        hw_period_eid = ent.get("hotwater_period", "")
+        period_ok = SafetyValidator.entity_target_allowed(
+            "hotwater_period", hw_period_eid, config=config, entity_obj=self._last_states_cache.get(hw_period_eid)
+        )
+
+        def _snapshot_hw_period() -> Optional[float]:
+            return valid_backup_hw_period(config.get("pump_backup_snapshot"))
+
+        async def _maybe_restore_hw_period() -> None:
+            if not period_ok:
+                return
+            snap_period = _snapshot_hw_period()
+            if self._hw_period_forced_off:
+                restore_period = snap_period if snap_period is not None else 20.0
+            else:
+                current_period = self._cached_float(hw_period_eid)
+                if current_period is None or abs(current_period) >= 1e-9:
+                    self._hw_period_zero_no_backup_logged = False
+                    return
+                if snap_period is None:
+                    if not getattr(self, "_hw_period_zero_no_backup_logged", False):
+                        logger.warning(
+                            "VV Periodtid (47134) står på 0 utanför Stopp utan giltigt backupvärde — "
+                            "varmvattnet kan vara blockerat, sätt Period varmvatten i pumpen / "
+                            "Hot water period (47134) is 0 outside Stop with no valid backup value — "
+                            "hot water may be blocked, set Hot water period in the pump"
+                        )
+                        self._hw_period_zero_no_backup_logged = True
+                    return
+                restore_period = snap_period
+            self._hw_period_zero_no_backup_logged = False
+            await _try_write(
+                hw_period_eid,
+                str(restore_period),
+                lambda target=hw_period_eid, val=restore_period: self._set_number_if_changed(target, val),
+                entity_key="hotwater_period",
             )
-            if hw.get("block_hw") and period_ok:
+            if hw_period_eid not in self._write_fail_backoff:
+                self._hw_period_forced_off = False
+
+        has_valid_period_backup = _snapshot_hw_period() is not None
+        can_write_stop_period = period_ok and has_valid_period_backup
+
+        if hw.get("enabled"):
+            # v1.9.43 (#69): Stop needs the period entity (47134). Without it
+            # only the demand mode is written (Economy), which used to happen
+            # silently. Log it once per stop episode.
+            if hw.get("block_hw") and not period_ok:
+                if not getattr(self, "_hw_stop_unmapped_logged", False):
+                    logger.warning(
+                        "VV Stopp: VV Periodtid/Blockering (47134) är inte mappad eller tillåten, så bara Ekonomi skrivs. "
+                        "Mappa den under System & Entiteter / Hot water Stop: period time (47134) not mapped, only Economy is written"
+                    )
+                    self._hw_stop_unmapped_logged = True
+                self._hw_stop_no_backup_logged = False
+            elif hw.get("block_hw") and not has_valid_period_backup:
+                if not getattr(self, "_hw_stop_no_backup_logged", False):
+                    logger.warning(
+                        "VV Stopp: giltigt sparat ursprungsvärde (> 0) för VV Periodtid (47134) saknas — "
+                        "skriver inte 0, kör bara Ekonomi / Hot water Stop: no valid saved baseline (> 0) "
+                        "for Hot water period (47134) — not writing 0, falling back to Economy"
+                    )
+                    self._hw_stop_no_backup_logged = True
+                self._hw_stop_unmapped_logged = False
+            elif not hw.get("block_hw"):
+                self._hw_stop_unmapped_logged = False
+                self._hw_stop_no_backup_logged = False
+            if hw.get("block_hw") and can_write_stop_period:
+                self._hw_stop_no_backup_logged = False
+                self._hw_period_zero_no_backup_logged = False
                 await _try_write(
                     hw_period_eid,
                     "0.0",
@@ -278,7 +381,7 @@ class ControlsMixin:
                 )
                 if hw_period_eid not in self._write_fail_backoff:
                     self._hw_period_forced_off = True
-            elif period_ok and hw.get("strategy") == "vv_ai":
+            elif not hw.get("block_hw") and period_ok and hw.get("strategy") == "vv_ai":
                 await _try_write(
                     hw_period_eid,
                     "20.0",
@@ -287,22 +390,8 @@ class ControlsMixin:
                 )
                 if hw_period_eid not in self._write_fail_backoff:
                     self._hw_period_forced_off = False
-            elif period_ok and self._hw_period_forced_off:
-                snap = config.get("pump_backup_snapshot") or {}
-                try:
-                    restore_period = float(snap.get("hotwater_period"))
-                except (TypeError, ValueError):
-                    restore_period = 20.0
-                if restore_period <= 0:
-                    restore_period = 20.0
-                await _try_write(
-                    hw_period_eid,
-                    str(restore_period),
-                    lambda target=hw_period_eid, val=restore_period: self._set_number_if_changed(target, val),
-                    entity_key="hotwater_period",
-                )
-                if hw_period_eid not in self._write_fail_backoff:
-                    self._hw_period_forced_off = False
+            elif not hw.get("block_hw"):
+                await _maybe_restore_hw_period()
             lux_eid = ent.get("hotwater_temp_lux", "")
             if SafetyValidator.entity_target_allowed(
                 "hotwater_temp_lux", lux_eid, config=config, entity_obj=self._last_states_cache.get(lux_eid)
@@ -322,7 +411,7 @@ class ControlsMixin:
 
                 await _try_write(lux_eid, "startHW=4" if want_lux else "off", _write_lux, record_action=want_lux, entity_key="hotwater_temp_lux")
             demand_mode = str(hw.get("demand_mode", "normal"))
-            if demand_mode == "blocked" and not period_ok:
+            if demand_mode == "blocked" and not can_write_stop_period:
                 demand_mode = "economy"
             hw_mode_eid = ent.get("hotwater_demand_mode", "")
             if demand_mode != "blocked" and SafetyValidator.entity_target_allowed(
@@ -334,6 +423,8 @@ class ControlsMixin:
                     lambda target=hw_mode_eid, mode=demand_mode: self._select_option_fuzzy_if_changed(target, mode),
                     entity_key="hotwater_demand_mode",
                 )
+        else:
+            await _maybe_restore_hw_period()
 
         # 5. Ventilation fan speed
         fan_eid = ent.get("fan_speed_mode", "")
@@ -429,39 +520,6 @@ class ControlsMixin:
                 or (not any_failed and not any_skipped and not any_policy_block and already_restored)
             )
 
-        # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional; skipped for cloud-only myUplink & S-series)
-        rmu_res = evaluation.get("rmu40", {})
-        if rmu_res.get("enabled") and model_supports_rmu40(config.get("pump_profile", {})):
-            rmu_cfg = config.get("rmu40", {})
-            if rmu_res.get("mode") == "nibegw_udp":
-                host = str(rmu_cfg.get("nibegw_host") or "").strip()
-                if host:
-                    default_ports = {1: 9999, 2: 10000, 3: 10001, 4: 10002}
-                    for sys_idx in (1, 2, 3, 4):
-                        t_rmu = rmu_res.get(f"s{sys_idx}_temp")
-                        if rmu_res.get(f"s{sys_idx}_enabled") and t_rmu is not None:
-                            raw_port = rmu_cfg.get(f"udp_port_s{sys_idx}", default_ports[sys_idx])
-                            self._send_rmu40_nibegw_udp(host, raw_port, t_rmu)
-            else:
-                for sys_idx in (1, 2, 3, 4):
-                    e_key = f"rmu40_sensor_s{sys_idx}"
-                    eid = ent.get(e_key, "")
-                    t_rmu = rmu_res.get(f"s{sys_idx}_temp")
-                    if (
-                        rmu_res.get(f"s{sys_idx}_enabled")
-                        and t_rmu is not None
-                        and SafetyValidator.entity_target_allowed(
-                            e_key, eid, config=config, entity_obj=self._last_states_cache.get(eid)
-                        )
-                    ):
-                        v_rmu = round(float(t_rmu), 1)
-                        await _try_write(
-                            eid,
-                            str(v_rmu),
-                            lambda target=eid, val=v_rmu: self._set_number_if_changed(target, val, tol=0.1),
-                            entity_key=e_key,
-                        )
-
         if not any_failed and not any_policy_block and not self._write_fail_backoff:
             self.last_write_error = None
 
@@ -521,6 +579,8 @@ class ControlsMixin:
             if kind == "float":
                 val = _parse_float(raw_state)
                 if val is not None:
+                    if snap_key == "hotwater_period" and (not math.isfinite(val) or val <= 0):
+                        continue
                     snap[snap_key] = round(val, 2)
             else:
                 snap[snap_key] = str(raw_state).strip()
@@ -538,6 +598,7 @@ class ControlsMixin:
     ) -> List[Dict[str, str]]:
         """Failsafe restore: return pump to saved original backup snapshot (or safe defaults)."""
         self.restore_failures = []
+        self.restore_skipped_foreign = []
         # P2 (v1.9.7): when the current profile is unverified but the snapshot
         # records a last verified profile for the same pump, validate/write
         # the restore against that profile — otherwise every target check
@@ -567,12 +628,14 @@ class ControlsMixin:
         ps = config.get("pump_settings", {})
         snap = config.get("pump_backup_snapshot") or {}
         systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
-        has_backup = bool(backup_value_keys(snap))
+        has_backup = has_full_backup_snapshot(snap)
 
         if not self.is_connected_to_ha:
             if prefer_base_offset:
-                self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
-                self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
+                if not self.has_active_foreign_hold(ent.get("curve_offset_s1", "")):
+                    self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
+                if not self.has_active_foreign_hold(ent.get("curve_offset_s2", "")):
+                    self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
             else:
                 if has_backup and "base_offset_s1" in snap:
                     self._sim_offset_s1 = float(snap["base_offset_s1"])
@@ -616,6 +679,24 @@ class ControlsMixin:
                     else float(snap[snap_key] if snap_key in snap else ps.get(snap_key, 0.0))
                 )
                 c_eid = ent.get(e_key, "")
+                if prefer_base_offset and self.has_active_foreign_hold(c_eid):
+                    msg_sv = (
+                        f"Failsafe vid avstängning: lämnar kurvjustering S{sys_idx} ({c_eid}) orörd "
+                        "eftersom paus efter ändring utanför NibePilot är aktiv."
+                    )
+                    msg_en = (
+                        f"Shutdown failsafe: leaving curve offset S{sys_idx} ({c_eid}) untouched "
+                        "while foreign-change pause is active."
+                    )
+                    logger.info("%s / %s", msg_sv, msg_en)
+                    self.restore_skipped_foreign.append({
+                        "entity_id": c_eid,
+                        "key": e_key,
+                        "zone": f"S{sys_idx}",
+                        "msg_sv": msg_sv,
+                        "msg_en": msg_en,
+                    })
+                    continue
                 if SafetyValidator.entity_target_allowed(
                     e_key, c_eid, config=config, entity_obj=self._last_states_cache.get(c_eid)
                 ):
@@ -624,13 +705,16 @@ class ControlsMixin:
                         actions.append({"target": c_eid, "value": str(w_val if w_val is not None else base_val)})
 
             hw_p_eid = ent.get("hotwater_period", "")
-            if (not has_backup or "hotwater_period" in snap) and SafetyValidator.entity_target_allowed(
+            snap_hw_period = valid_backup_hw_period(snap)
+            if (not has_backup or snap_hw_period is not None or self._hw_period_forced_off) and SafetyValidator.entity_target_allowed(
                 "hotwater_period", hw_p_eid, config=config, entity_obj=self._last_states_cache.get(hw_p_eid)
             ):
-                period_val = float(snap["hotwater_period"] if "hotwater_period" in snap else 20.0)
+                period_val = float(snap_hw_period if snap_hw_period is not None else 20.0)
                 if await _attempt(hw_p_eid, lambda val=period_val, target=hw_p_eid: self._set_number_if_changed(target, val), entity_key="hotwater_period"):
                     w_hp = self._cached_float(hw_p_eid)
                     actions.append({"target": hw_p_eid, "value": str(w_hp if w_hp is not None else period_val)})
+                if not any(f.get("target") == hw_p_eid for f in self.restore_failures):
+                    self._hw_period_forced_off = False
 
             hw_m_eid = ent.get("hotwater_demand_mode", "")
             if (not has_backup or "hotwater_demand_mode" in snap) and SafetyValidator.entity_target_allowed(
@@ -840,40 +924,6 @@ class ControlsMixin:
                     _WRITE_CTX.reset(token)
         return written
 
-    def _send_rmu40_nibegw_udp(self, host: str, port: Any, temp_c: Any) -> None:
-        """Send RMU-40 temperature reading to NibeGW UDP listener (signed 16-bit tenths of °C)."""
-        host_clean = str(host or "").strip()
-        if isinstance(port, bool) or isinstance(temp_c, bool):
-            logger.warning("Invalid RMU-40 UDP port or temperature (%r, %r) — skipping", port, temp_c)
-            return
-        if isinstance(port, float) and (not math.isfinite(port) or not port.is_integer()):
-            logger.warning("Invalid non-integer RMU-40 UDP port (%r) — skipping", port)
-            return
-        try:
-            port_int = int(port)
-            temp_val = float(temp_c)
-        except (TypeError, ValueError):
-            logger.warning("Invalid RMU-40 UDP port or temperature (%r, %r) — skipping", port, temp_c)
-            return
-        if not host_clean:
-            return
-        host_ok = False
-        try:
-            ipaddress.ip_address(host_clean)
-            host_ok = True
-        except ValueError:
-            host_ok = bool(re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$", host_clean))
-        if not host_ok or not math.isfinite(temp_val) or not (1 <= port_int <= 65535) or not (-20.0 <= temp_val <= 50.0):
-            logger.warning("Invalid RMU-40 UDP target or temperature (%s:%s, %s) — skipping", host_clean, port_int, temp_val)
-            return
-        try:
-            raw_val = int(round(temp_val * 10.0))
-            payload = raw_val.to_bytes(2, byteorder="big", signed=True)
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-                sock.sendto(payload, (host_clean, port_int))
-        except Exception as exc:
-            logger.warning("Failed sending RMU-40 UDP frame to %s:%s: %s", host_clean, port_int, exc)
-
     async def sync_quick_modes_to_ha(
         self,
         config: Dict[str, Any],
@@ -938,25 +988,76 @@ class ControlsMixin:
         # cycle even in simulation with an unverified profile. Simulation
         # with a verified profile still publishes (unchanged behaviour);
         # these are status sensors, never pump writes.
-        if not resolve_mapping_profile(config).get("verified"):
+        mp = resolve_mapping_profile(config)
+        if not mp.get("verified"):
             logger.debug("Skipping status sensor publish: unverified mapping profile")
             return
         prefix = re.sub(r"[^a-z0-9_]", "_", str(config["ha_publish"].get("entity_prefix", "nibepilot")).lower())
         comb = evaluation.get("combined", {})
         price = evaluation.get("price", {})
         hw = evaluation.get("hotwater", {})
+        hw_ctrl = can_control_hotwater(config, mp)
+        status = evaluation.get("status")
+        if isinstance(status, dict) and isinstance(status.get("sv"), dict) and isinstance(status.get("en"), dict):
+            sv_st = status["sv"]
+            en_st = status["en"]
+            headline_sv = str(sv_st.get("headline") or "")
+            headline_en = str(en_st.get("headline") or "")
+            details_sv = str(sv_st.get("details") or "")
+            details_en = str(en_st.get("details") or "")
+            summary_sv = " ".join(x for x in (headline_sv, str(sv_st.get("why") or ""), str(sv_st.get("hotwater") or "")) if x)
+            summary_en = " ".join(x for x in (headline_en, str(en_st.get("why") or ""), str(en_st.get("hotwater") or "")) if x)
+            if hw_ctrl:
+                hw_state = hw.get("demand_mode", "normal")
+                hw_temp_lux = hw.get("trigger_temp_lux", False)
+            else:
+                hw_state = "pump_controlled"
+                hw_temp_lux = False
+        else:
+            headline_sv = ""
+            headline_en = ""
+            details_sv = ""
+            details_en = ""
+            summary_sv = str(evaluation.get("summary_sv", "") or "")
+            summary_en = str(evaluation.get("summary_en", "") or "")
+            if hw_ctrl:
+                hw_state = hw.get("demand_mode", "normal")
+                hw_temp_lux = hw.get("trigger_temp_lux", False)
+            else:
+                hw_state = "pump_controlled"
+                hw_temp_lux = False
+                hw_note_sv = "Varmvatten: styrs av pumpen"
+                hw_note_en = "Hot water: controlled by the pump"
+                raw_hw_sv = str(hw.get("reason_sv") or "").strip()
+                raw_hw_en = str(hw.get("reason_en") or "").strip()
+                if raw_hw_sv and raw_hw_sv in summary_sv:
+                    summary_sv = summary_sv.replace(raw_hw_sv, hw_note_sv)
+                if raw_hw_en and raw_hw_en in summary_en:
+                    summary_en = summary_en.replace(raw_hw_en, hw_note_en)
+                if hw.get("enabled"):
+                    if hw_note_sv not in summary_sv:
+                        summary_sv = f"{summary_sv} • {hw_note_sv}" if summary_sv else hw_note_sv
+                    if hw_note_en not in summary_en:
+                        summary_en = f"{summary_en} • {hw_note_en}" if summary_en else hw_note_en
+
+        status_attrs: Dict[str, Any] = {
+            "friendly_name": "NibePilot Status",
+            "icon": "mdi:heat-pump",
+            "summary_sv": summary_sv,
+            "summary_en": summary_en,
+            "heater_guard_active": comb.get("heater_guard_active", False),
+        }
+        if headline_sv or headline_en or details_sv or details_en:
+            status_attrs["headline_sv"] = headline_sv
+            status_attrs["headline_en"] = headline_en
+            status_attrs["details_sv"] = details_sv
+            status_attrs["details_en"] = details_en
 
         sensors = [
             (
                 f"sensor.{prefix}_status",
                 evaluation.get("mode", "simulation"),
-                {
-                    "friendly_name": "NibePilot Status",
-                    "icon": "mdi:heat-pump",
-                    "summary_sv": evaluation.get("summary_sv", ""),
-                    "summary_en": evaluation.get("summary_en", ""),
-                    "heater_guard_active": comb.get("heater_guard_active", False),
-                },
+                status_attrs,
             ),
             (
                 f"sensor.{prefix}_offset_s1",
@@ -972,11 +1073,11 @@ class ControlsMixin:
             ),
             (
                 f"sensor.{prefix}_hotwater_mode",
-                hw.get("demand_mode", "normal"),
+                hw_state,
                 {
                     "friendly_name": "NibePilot Varmvattenläge",
                     "icon": "mdi:water-boiler",
-                    "temp_lux": hw.get("trigger_temp_lux", False),
+                    "temp_lux": hw_temp_lux,
                 },
             ),
         ]

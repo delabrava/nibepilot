@@ -172,8 +172,9 @@ def simulated_part(sim_res: Dict[str, Any]) -> Dict[str, Any]:
     if "dm_override" in sim_res:
         out["sim_dm_override"] = sim_res.get("dm_override")
         out["dm_override"] = None
-    if "indoor_floor_blocked" in sim_res:
-        out["indoor_floor_blocked"] = False
+    for key in ("indoor_floor_blocked", "indoor_ceiling_blocked"):
+        if key in sim_res:
+            out[key] = False
     out["sim_reason_sv"] = str(sim_res.get("reason_sv") or "")
     out["sim_reason_en"] = str(sim_res.get("reason_en") or "")
     out["reason_sv"] = ""

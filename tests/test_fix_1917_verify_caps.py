@@ -44,7 +44,7 @@ class TestReadBackVerify(unittest.TestCase):
         ha._queue_verify(eid, "curve_offset_s1")
         ha._pending_verify[eid]["at"] -= 120
         self.assertEqual(ha.verify_pending_writes({eid: {"entity_id": eid, "state": "0"}}), [])
-        ha._pending_verify[eid]["at"] -= 400
+        ha._pending_verify[eid]["at"] -= ha.VERIFY_GIVE_UP_SEC  # past give-up (10 min since 1.9.42, #82)
         failed = ha.verify_pending_writes({eid: {"entity_id": eid, "state": "0"}})
         self.assertEqual(len(failed), 1)
         self.assertEqual(failed[0]["expected"], "-1.0")
@@ -81,14 +81,6 @@ class TestDailyCaps(unittest.TestCase):
         ha._record_daily_write(eid, "curve_offset_s1", 2.0, 3.0)
         ha._last_states_cache[eid]["state"] = "3"
         self.assertIsNotNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 2.0, cfg))
-
-    def test_rmu40_mirror_is_exempt(self):
-        ha = _client()
-        cfg = {"safety": {"max_writes_per_entity_per_day": 1}}
-        eid = "number.rmu40_s1_10060"
-        ha._record_daily_write(eid, "rmu40_sensor_s1", None, None)
-        ha._record_daily_write(eid, "rmu40_sensor_s1", None, None)
-        self.assertIsNone(ha.daily_cap_block_reason(eid, "rmu40_sensor_s1", 21.0, cfg))
 
     def test_caps_reset_on_new_day(self):
         ha = _client()

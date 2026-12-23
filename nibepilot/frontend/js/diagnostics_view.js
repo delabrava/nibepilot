@@ -83,6 +83,18 @@
           ].filter(Boolean).join(" · "),
         });
       }
+      // v1.9.46 (#85): show the active heater guard threshold or resting state.
+      const hgDiag = ((state.evaluation && state.evaluation.combined) || {}).heater_guard || null;
+      if (hgDiag && hgDiag.enabled) {
+        const isEn = state.lang === "en";
+        healthTiles.push({
+          label: isEn ? "Heater guard" : "Elpatronvakt",
+          val: hgDiag.resting
+            ? (isEn ? "Resting" : "Vilar")
+            : (hgDiag.floor_dm !== null && hgDiag.floor_dm !== undefined ? `${isEn ? "DM" : "GM"} ${Math.round(Number(hgDiag.floor_dm))}` : "—"),
+          sub: (isEn ? hgDiag.summary_en : hgDiag.summary_sv) || "",
+        });
+      }
       const telNow = state.telemetry || {};
       const hasPumpPwr = telNow.pump_power_kw !== null && telNow.pump_power_kw !== undefined;
       const hasHousePwr = telNow.house_power_kw !== null && telNow.house_power_kw !== undefined;
@@ -135,23 +147,32 @@
         .join("");
     }
 
-    // P1-6: config_warnings from bootstrap / live state — previously
-    // exposed by the backend but never stored or shown anywhere.
+    // P1-6: config_warnings from bootstrap / live state.
+    // v1.9.43 (#82/#80): writes the pump did not take and changes made by
+    // someone else get their own card; the config card only holds what
+    // was found when the configuration was loaded or saved.
+    const ws = state.writeSafety || {};
+    const verifyWarnings = (ws.verify_failures || [])
+      .slice()
+      .reverse()
+      .map((f) => (state.lang === "en" ? f.message_en : f.message_sv) || "");
+    const foreignWarnings = (ws.foreign_changes || [])
+      .filter((f) => Number(f.ts || 0) * 1000 > Date.now() - 24 * 3600 * 1000)
+      .slice()
+      .reverse()
+      .map((f) => (state.lang === "en" ? f.message_en : f.message_sv) || "");
+    const writeWarnings = [...foreignWarnings.filter(Boolean), ...verifyWarnings.filter(Boolean)];
+    const writeCard = document.getElementById("writeWarningsCard");
+    const writeEl = document.getElementById("writeWarningsList");
+    if (writeCard && writeEl) {
+      writeCard.hidden = !writeWarnings.length;
+      writeEl.innerHTML = writeWarnings
+        .map((w) => `<div class="alert-item alert-warning">${escapeHtml(String(w))}</div>`)
+        .join("");
+    }
     const warnEl = document.getElementById("configWarningsList");
     if (warnEl) {
-      // v1.9.17: writes the pump did not take are shown with the config
-      // warnings, newest first, in the user's language.
-      const ws = state.writeSafety || {};
-      const verifyWarnings = (ws.verify_failures || [])
-        .slice()
-        .reverse()
-        .map((f) => (state.lang === "en" ? f.message_en : f.message_sv) || "");
-      const foreignWarnings = (ws.foreign_changes || [])
-        .filter((f) => Number(f.ts || 0) * 1000 > Date.now() - 24 * 3600 * 1000)
-        .slice()
-        .reverse()
-        .map((f) => (state.lang === "en" ? f.message_en : f.message_sv) || "");
-      const warnings = [...foreignWarnings.filter(Boolean), ...verifyWarnings.filter(Boolean), ...(state.configWarnings || [])];
+      const warnings = state.configWarnings || [];
       if (!warnings.length) {
         warnEl.innerHTML = `<div style="color: var(--green); font-size: 13.5px;">✓ ${escapeHtml(t("config_warnings_none"))}</div>`;
       } else {

@@ -12,6 +12,9 @@ from backend.engine.ctl_common import (  # noqa: F401
 )
 
 
+# v1.9.44: indoor ceiling for price boosts releases this far below the limit.
+CEILING_RELEASE_C = 0.3
+
 class PriceSolarMixin:
     # ------------------------------------------------------------------
     # Price slot preparation with NibePi trading levels (Heat & HW horizons)
@@ -90,9 +93,10 @@ class PriceSolarMixin:
             item["heat_level"] = hl
             item["hw_level"] = wl
 
-        # v1.9.39: heating follows an hourly plan with clear peaks and
-        # valleys only (median and quartiles of each day). Hot water keeps
-        # its own levels. Fixed and hybrid modes keep the user's thresholds.
+        # v1.9.39/v1.9.52: heating and hot water share the hourly price plan
+        # (median and quartiles around each hour) so both agree on peaks and
+        # valleys. Damping and cautious amplitude still apply to heat offsets
+        # only. Fixed/hybrid modes and VV-AI's own learned plan stay unchanged.
         self._last_heat_plan = []
         # The plan compares hours within a day, so it needs at least 12 hours of
         # prices; with fewer (a provider hiccup) the old relative levels apply.
@@ -106,6 +110,7 @@ class PriceSolarMixin:
                 entry = by_hour.get(int(float(item.get("start_ts", 0)) // 3600))
                 if entry is not None:
                     item["heat_level"] = entry["heat_level"]
+                    item["hw_level"] = entry["heat_level"]
                     item["plan_offset"] = entry["offset"]
                     item["plan_spike"] = entry["spike"]
                     item["plan_median"] = entry["median"]
@@ -255,6 +260,7 @@ class PriceSolarMixin:
         }
 
         indoor_floor_blocked = False
+        indoor_ceiling_blocked = False
         dm_override: Optional[float] = None
         extra_notes_sv: List[str] = []
         extra_notes_en: List[str] = []
@@ -277,6 +283,41 @@ class PriceSolarMixin:
                     indoor_floor_blocked = True
                     extra_notes_sv.append(f"innetemp {float(in_s1):.1f}°C ≤ golv {floor_c:.1f}°C → spärrar prissänkning")
                     extra_notes_en.append(f"indoor {float(in_s1):.1f}°C ≤ floor {floor_c:.1f}°C → cut blocked")
+
+            # v1.9.44: indoor ceiling for price boosts. Pre-heating a room that
+            # is already warmer than target buys nothing (Freddie's F1245,
+            # 21 Dec: 21.7 °C, target 21, a cheap night still gave +2 K and the
+            # indoor term only -1.4 K, so the pump went to +3). Boosts only;
+            # cuts are untouched. Needs indoor control and a live room sensor.
+            ceil_c = float(cfg.get("max_indoor_offset_c", 0.5) or 0.0)
+            ind_cfg = config.get("indoor", {}) or {}
+            ceil_on = bool(cfg.get("max_indoor_guard_enabled", True))
+            # Hysteresis: the ceiling trips at target + ceiling and only lets
+            # go once the averaged room is CEILING_RELEASE_C below it, so a
+            # room resting on the limit cannot flip the boost +2 <-> 0.
+            if ceil_on and ceil_c > 0 and bool(ind_cfg.get("enabled", False)):
+                in_s1 = getattr(self, "_eff_indoor_s1", None)
+                if in_s1 is None:
+                    in_s1 = self._smooth_indoor(1, tel.get("indoor_temp_s1"), now_ts)
+                limit_c = float(ind_cfg.get("target_s1", 21.0)) + ceil_c
+                if in_s1 is None:
+                    self._price_ceiling_latched = False
+                elif float(in_s1) >= limit_c:
+                    self._price_ceiling_latched = True
+                elif float(in_s1) < limit_c - CEILING_RELEASE_C:
+                    self._price_ceiling_latched = False
+            else:
+                self._price_ceiling_latched = False
+            if offset > 0 and getattr(self, "_price_ceiling_latched", False):
+                offset = 0.0
+                indoor_ceiling_blocked = True
+                rel_c = limit_c - CEILING_RELEASE_C
+                extra_notes_sv.append(
+                    f"innetemp {float(in_s1):.1f}°C, tak {limit_c:.1f}°C (släpper under {rel_c:.1f}°C) → spärrar prishöjning"
+                )
+                extra_notes_en.append(
+                    f"indoor {float(in_s1):.1f}°C, ceiling {limit_c:.1f}°C (releases below {rel_c:.1f}°C) → boost blocked"
+                )
 
             # P1-5 (v1.9.13): COP/outdoor weighting of price cuts. A heat
             # pump's COP falls as outdoor temperature falls, so a -2.5 K
@@ -362,6 +403,7 @@ class PriceSolarMixin:
             "is_cheapest_hw_slot": hw_level in ("VERY_CHEAP", "CHEAP"),
             "is_peak_slot": hw_level in ("EXPENSIVE", "VERY_EXPENSIVE"),
             "indoor_floor_blocked": indoor_floor_blocked,
+            "indoor_ceiling_blocked": indoor_ceiling_blocked,
             "cold_damp_factor": round(cold_damp_factor, 2),
             "dm_override": dm_override,
             "hourly_plan": planned,
