@@ -134,6 +134,15 @@ class TestRule(unittest.TestCase):
         res = a.evaluate({"aa_mode": None, "indoor_temp_s1": 21.0}, CFG, now=0)
         self.assertIsNone(res["suggested_setpoint"])
 
+    def test_uses_effective_target_when_given(self):
+        # Target 21.5 from HA: 21.0 is now too cold.
+        a = AirAirAdvisor()
+        t = 0
+        for _ in range(35):
+            res = a.evaluate({"aa_mode": "heat", "indoor_temp_s1": 21.0}, CFG, now=t, target=21.5)
+            t += 60
+        self.assertEqual((res["target"], res["suggested_setpoint"]), (21.5, 20.0))
+
     def test_log_text(self):
         sv, en = advice_log_texts({"previous_setpoint": 19.0, "suggested_setpoint": 20.0, "reason": "cold",
                                    "mean_15min": 20.8, "target": 21.0})
