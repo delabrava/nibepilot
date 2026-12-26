@@ -74,6 +74,26 @@
     }];
   }
 
+  // Fork 1.9.41.6: the suggested setpoint (step 2, never written).
+  const REASON_SV = { cold: "för kallt", warm: "för varmt", heater: "elpatron", quiet: "tysta timmar", hold: "inom ±band", wait: "väntar", no_mean: "samlar medel" };
+  const REASON_EN = { cold: "too cold", warm: "too warm", heater: "immersion heater", quiet: "quiet hours", hold: "within band", wait: "waiting", no_mean: "collecting average" };
+  function adviceTile(en) {
+    const ev = (NP.state && NP.state.evaluation && NP.state.evaluation.air_air) || {};
+    if (!ev.enabled) return [];
+    const sp = num(ev.suggested_setpoint);
+    const reason = (en ? REASON_EN : REASON_SV)[ev.reason] || "";
+    const wait = Number(ev.next_change_min || 0);
+    const sub = ev.reason === "wait" && wait > 0 ? `${en ? "next change in" : "nästa ändring om"} ${wait} min` : reason;
+    const actual = num((NP.state.telemetry || {}).aa_setpoint);
+    const differs = sp !== null && actual !== null && sp !== actual;
+    return [{
+      label: en ? "Suggestion" : "Förslag",
+      val: sp === null ? "—" : `${sp.toFixed(sp % 1 ? 1 : 0)} °C`,
+      sub,
+      cls: differs ? "amber" : "",
+    }];
+  }
+
   NP.renderAirAirView = function renderAirAirView() {
     const { state, escapeHtml, fmt } = NP;
     const strip = document.getElementById("airAirLiveStrip");
@@ -90,6 +110,7 @@
       { label: en ? "Setpoint" : "Börvärde", val: sp === null ? "—" : `${sp.toFixed(sp % 1 ? 1 : 0)} °C` },
       { label: en ? "Fan" : "Fläkt", val: tel.aa_fan_mode ? String(tel.aa_fan_mode) : "—" },
       ...quietTile(tel, en),
+      ...adviceTile(en),
       { label: en ? "Own sensor" : "Egen givare", val: fmt(tel.aa_current_temp, 1, " °C"), sub: en ? "In the air-air unit" : "I luft-luftenheten" },
       { label: en ? "Changes 24 h" : "Ändringar 24 h", val: String(NP.airAirSetpointChanges24h(state.history || [])), sub: en ? "Setpoint" : "Börvärde" },
     ];
@@ -234,7 +255,10 @@
           title: en ? "Air-air setpoint °C" : "Luft-luft börvärde °C",
           unit: "°",
           minSpan: 3,
-          series: [{ label: en ? "Setpoint" : "Börv.", color: col.airAir, width: 2, type: "step", slot, points: pts("aa_setpoint"), valueFmt: (v) => `${v.toFixed(0)}°` }],
+          series: [
+            { label: en ? "Setpoint" : "Börv.", color: col.airAir, width: 2, type: "step", slot, points: pts("aa_setpoint"), valueFmt: (v) => `${v.toFixed(0)}°` },
+            { label: en ? "Suggestion" : "Förslag", color: col.airAir, width: 1.6, dash: [5, 4], type: "step", slot, points: pts("aa_suggested"), valueFmt: (v) => `${v.toFixed(0)}°` },
+          ],
         },
         {
           weight: 1,
@@ -254,6 +278,7 @@
           NP.tipRow(col.supply, en ? "Indoor (BT50)" : "Inne (BT50)", degC(num(p.indoor_temp_s1))) +
           NP.tipRow(col.target, en ? "Target" : "Mål", degC(target), true) +
           NP.tipRow(col.airAir, en ? "Air-air setpoint" : "Luft-luft börvärde", degC(num(p.aa_setpoint), 0)) +
+          NP.tipRow(col.airAir, en ? "NibePilot's suggestion" : "NibePilots förslag", degC(num(p.aa_suggested), 0), true) +
           NP.tipRow(col.muted, en ? "Air-air own sensor" : "Luft-luft egen givare", degC(num(p.aa_current_temp))) +
           NP.tipRow(col.muted, en ? "Mode / fan" : "Läge / fläkt", `${modeName(p.aa_mode)} / ${p.aa_fan_mode || "—"}`) +
           NP.tipRow(col.offset, en ? "Curve offset" : "Kurvjustering", signedK(num(p.offset_s1)))

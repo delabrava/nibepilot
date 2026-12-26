@@ -109,7 +109,7 @@ _PUMP_HEARTBEAT_KEYS = (
 
 
 
-AIR_AIR_KEYS = ("aa_mode", "aa_setpoint", "aa_current_temp", "aa_fan_mode")
+AIR_AIR_KEYS = ("aa_mode", "aa_setpoint", "aa_current_temp", "aa_fan_mode", "aa_step", "aa_min", "aa_max")
 
 
 def read_on_off(state_obj: Optional[Dict[str, Any]]) -> Optional[bool]:
@@ -144,6 +144,11 @@ def read_air_air_climate(state_obj: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     out["aa_current_temp"] = validate_temperature(attrs.get("current_temperature"), -10.0, 50.0)
     fan = attrs.get("fan_mode")
     out["aa_fan_mode"] = str(fan).strip().lower() if fan not in (None, "") else None
+    # 1.9.41.6: step size and limits for the advisory setpoint.
+    step = _parse_float(attrs.get("target_temp_step"))
+    out["aa_step"] = step if step is not None and 0.1 <= step <= 5 else None
+    out["aa_min"] = validate_temperature(attrs.get("min_temp"), 5.0, 35.0)
+    out["aa_max"] = validate_temperature(attrs.get("max_temp"), 5.0, 35.0)
     return out
 
 class TelemetryMixin:

@@ -27,6 +27,7 @@ if str(_APP_ROOT) not in sys.path:
 from backend.config_store import DEFAULT_CONFIG, ConfigStore, export_config_defaults_for_client
 from backend.cop import InstantCopTracker, air_cop_mapped, counters_mapped
 from backend.engine.advisor import evaluate_advisor
+from backend.engine.air_air_advisor import AirAirAdvisor, advice_log_texts
 from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.explain import explain_cycle
 from backend.engine.ctl_common import module_controls
@@ -101,6 +102,8 @@ class NibePilotApp:
         self.weather_provider = WeatherProvider()
         self.price_provider = PriceProvider()
         self.engine = ControlEngine(data_dir=resolved_data_dir, seed_demo=not self.ha.is_connected_to_ha)
+        # Fork 1.9.41.6: advisory setpoint for the air-air heat pump (never written).
+        self.air_air_advisor = AirAirAdvisor()
 
         self.ha_info: Dict[str, Any] = {}
         self.latest_telemetry: Dict[str, Any] = {}
@@ -837,6 +840,20 @@ class NibePilotApp:
                     f"[Simulering] {exp_sv}",
                     f"[Simulation] {exp_en}",
                 )
+
+            # Fork 1.9.41.6: suggested air-air setpoint (advice only).
+            try:
+                aa_res = self.air_air_advisor.evaluate(
+                    telemetry, cfg, target=(evaluation.get("indoor") or {}).get("target_s1")
+                )
+            except Exception as exc:  # pragma: no cover - advice must never break the cycle
+                logger.warning("Air-air advice failed: %s", exc)
+                aa_res = {"enabled": False, "suggested_setpoint": None}
+            evaluation["air_air"] = aa_res
+            telemetry["aa_suggested"] = aa_res.get("suggested_setpoint")
+            if aa_res.get("changed"):
+                adv_sv, adv_en = advice_log_texts(aa_res)
+                self.history_store.log_decision(op_mode, "air_air_advice", adv_sv, adv_en)
 
             recorded_off = comb.get("offset_s1")
             if op_mode == "active" and not wrote_physically and telemetry.get("current_offset_s1") is not None:
@@ -2835,11 +2852,12 @@ async def route_request(
 
     if path == "/api/air_air/log" and method == "GET":
         # Fork 1.9.41.3: logged changes of the air-air heat pump (read only).
-        return _json_response({"logs": app.history_store.get_logs(limit=50, category="air_air")})
+        # 1.9.41.6: the setpoint suggestions (air_air_advice) are listed too.
+        return _json_response({"logs": app.history_store.get_logs(limit=80, category=("air_air", "air_air_advice"))})
 
     if path == "/api/air_air/log/clear" and method == "POST":
         # Fork 1.9.41.5: clear only the air-air change log (e.g. after manual tests).
-        removed = app.history_store.clear_logs(category="air_air")
+        removed = app.history_store.clear_logs(category=("air_air", "air_air_advice"))
         return _json_response({"ok": True, "removed": removed, "logs": []})
 
     if path == "/api/cop/history" and method == "GET":

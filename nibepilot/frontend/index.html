@@ -414,6 +414,7 @@
             <span class="legend-item"><span class="legend-line" data-ck="supply"></span><span data-i18n="leg_indoor_temp">Inne °C</span></span>
             <span class="legend-item"><span class="legend-line-dashed" data-ck="target"></span><span data-i18n="leg_indoor_target">Mål °C</span></span>
             <span class="legend-item"><span class="legend-line" data-ck="airAir"></span><span data-i18n="leg_air_air_setpoint">Luft-luft börvärde</span></span>
+            <span class="legend-item"><span class="legend-line-dashed" data-ck="airAir"></span><span data-i18n="leg_air_air_suggested">NibePilots förslag</span></span>
             <span class="legend-item"><span class="legend-line" data-ck="offset"></span><span data-i18n="leg_hist_offset">Kurvjustering</span></span>
           </div>
           <div class="chart-container">
@@ -432,6 +433,17 @@
           </div>
           <div id="airAirInfo"></div>
           <div id="airAirLog"></div>
+        </div>
+
+        <!-- fork 1.9.41.6: step 2, advisory setpoint (never written). -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" data-i18n="card_airair_advice">Förslag på börvärde (steg 2)</h2>
+              <div class="card-subtitle" data-i18n="sub_airair_advice">NibePilot räknar ut vilket börvärde den skulle ge luft-luftvärmepumpen och loggar det. Ingenting skickas till pumpen.</div>
+            </div>
+          </div>
+          <div id="formAirAir"></div>
         </div>
       </div>
     </section>

@@ -202,7 +202,7 @@
     const filteredLogs = (state.logs || []).filter((row) => {
       if (flt === "all") return true;
       const cat = String(row.category || "").toLowerCase();
-      if (flt === "control") return ["control", "simulation", "price", "weather", "indoor", "heater", "air_air"].includes(cat);
+      if (flt === "control") return ["control", "simulation", "price", "weather", "indoor", "heater", "air_air", "air_air_advice"].includes(cat);
       if (flt === "hotwater") return cat === "hotwater";
       if (flt === "system") return ["config", "mode", "safety", "manual"].includes(cat);
       return true;

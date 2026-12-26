@@ -1173,6 +1173,25 @@
     document.getElementById("formFan").innerHTML =
       toggleField("fan.enabled", "sec_fan_enable", c.fan.enabled, true) + fanBody;
 
+    // fork 1.9.41.6: air-air advisory setpoint (step 2, never written).
+    const aaEl = document.getElementById("formAirAir");
+    if (aaEl) {
+      const aa = c.air_air || {};
+      aaEl.innerHTML =
+        toggleField("air_air.advice_enabled", "lbl_aa_advice", aa.advice_enabled !== false, true, "desc_aa_advice") +
+        (aa.advice_enabled !== false
+          ? `<div class="slider-stack">` +
+            sliderField("air_air.band_c", "lbl_aa_band", aa.band_c ?? 0.15, 0.05, 0.5, 0.05, " °C", false, "desc_aa_band") +
+            sliderField("air_air.hold_min", "lbl_aa_hold", aa.hold_min ?? 30, 10, 120, 5, " min", false, "desc_aa_hold") +
+            sliderField("air_air.min_setpoint_c", "lbl_aa_min", aa.min_setpoint_c ?? 18, 10, 25, 1, " °C") +
+            sliderField("air_air.max_setpoint_c", "lbl_aa_max", aa.max_setpoint_c ?? 21, 15, 30, 1, " °C") +
+            sliderField("air_air.start_setpoint_c", "lbl_aa_start", aa.start_setpoint_c ?? 19, 10, 30, 1, " °C") +
+            sliderField("air_air.quiet_step_c", "lbl_aa_quiet_step", aa.quiet_step_c ?? 1, 0, 3, 1, " °C", true, "desc_aa_quiet_step") +
+            `</div>` +
+            toggleField("air_air.heater_boost_enabled", "lbl_aa_heater_boost", aa.heater_boost_enabled !== false, false, "desc_aa_heater_boost")
+          : "");
+    }
+
     // ----------------------------------------------------------------
     // 7. SYSTEM PROFILE
     // ----------------------------------------------------------------

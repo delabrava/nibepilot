@@ -254,6 +254,7 @@ class HistoryStore:
                 ("aa_current_temp", "REAL"),
                 ("aa_mode", "TEXT"),
                 ("aa_fan_mode", "TEXT"),
+                ("aa_suggested", "REAL"),  # fork 1.9.41.6: advisory setpoint
             ):
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE telemetry ADD COLUMN {col_name} {col_type}")
@@ -732,8 +733,8 @@ class HistoryStore:
                     ts, outdoor_temp, indoor_temp_s1, supply_temp_s1, calc_supply_s1, return_temp,
                     brine_in, brine_out, brine_in_2, brine_out_2, hotwater_top, degree_minutes, compressor_freq,
                     heater_power, pump_power_kw, house_power_kw, priority_mode, offset_s1, price, cpr_start,
-                    aa_setpoint, aa_current_temp, aa_mode, aa_fan_mode
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    aa_setpoint, aa_current_temp, aa_mode, aa_fan_mode, aa_suggested
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now,
@@ -760,6 +761,7 @@ class HistoryStore:
                     telemetry.get("aa_current_temp"),
                     telemetry.get("aa_mode"),
                     telemetry.get("aa_fan_mode"),
+                    telemetry.get("aa_suggested"),
                 ),
             )
             if not need_rollup:
@@ -1364,7 +1366,7 @@ class HistoryStore:
             "hotwater_top", "degree_minutes", "compressor_freq", "heater_power", "pump_power_kw",
             "priority_mode", "offset_s1", "price", "cpr_start",
             # fork 1.9.41.4: air-air heat pump (read only)
-            "aa_setpoint", "aa_current_temp", "aa_mode", "aa_fan_mode",
+            "aa_setpoint", "aa_current_temp", "aa_mode", "aa_fan_mode", "aa_suggested",
         ]
         buf = io.StringIO()
         writer = csv.writer(buf)
@@ -1407,22 +1409,26 @@ class HistoryStore:
             ])
         return "\ufeff" + buf.getvalue()
 
-    def clear_logs(self, category: Optional[str] = None) -> int:
-        """Delete decision-log rows; only one category when given (fork 1.9.41.5)."""
+    def clear_logs(self, category: Optional[Any] = None) -> int:
+        """Delete decision-log rows; only the given category or categories (fork 1.9.41.5)."""
         with self._conn_ctx() as conn:
             if category:
-                cur = conn.execute("DELETE FROM decision_log WHERE category = ?", (category,))
+                cats = (category,) if isinstance(category, str) else tuple(category)
+                marks = ",".join("?" for _ in cats)
+                cur = conn.execute(f"DELETE FROM decision_log WHERE category IN ({marks})", cats)
             else:
                 cur = conn.execute("DELETE FROM decision_log")
             return int(cur.rowcount or 0)
 
-    def get_logs(self, limit: int = 60, category: Optional[str] = None) -> List[Dict[str, Any]]:
+    def get_logs(self, limit: int = 60, category: Optional[Any] = None) -> List[Dict[str, Any]]:
         lim = max(1, min(limit, 200))
         with self._conn_ctx() as conn:
             if category:
-                # Fork 1.9.41.3: one category only (the air-air page).
+                # Fork 1.9.41.3: one category (or a tuple of them) for the air-air page.
+                cats = (category,) if isinstance(category, str) else tuple(category)
+                marks = ",".join("?" for _ in cats)
                 rows = conn.execute(
-                    "SELECT * FROM decision_log WHERE category = ? ORDER BY id DESC LIMIT ?", (category, lim)
+                    f"SELECT * FROM decision_log WHERE category IN ({marks}) ORDER BY id DESC LIMIT ?", (*cats, lim)
                 ).fetchall()
             else:
                 rows = conn.execute(

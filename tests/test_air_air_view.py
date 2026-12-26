@@ -49,10 +49,12 @@ def _climate(state="heat", temperature=20, current=21.4, fan="low"):
 class TestReadClimate(unittest.TestCase):
     def test_reads_mode_setpoint_fan_and_own_sensor(self):
         out = read_air_air_climate(_climate())
-        self.assertEqual(out, {"aa_mode": "heat", "aa_setpoint": 20.0, "aa_current_temp": 21.4, "aa_fan_mode": "low"})
+        self.assertEqual(out, {"aa_mode": "heat", "aa_setpoint": 20.0, "aa_current_temp": 21.4, "aa_fan_mode": "low",
+                               "aa_step": None, "aa_min": None, "aa_max": None})
 
     def test_unmapped_or_unavailable_gives_none(self):
-        empty = {"aa_mode": None, "aa_setpoint": None, "aa_current_temp": None, "aa_fan_mode": None}
+        empty = {"aa_mode": None, "aa_setpoint": None, "aa_current_temp": None, "aa_fan_mode": None,
+                 "aa_step": None, "aa_min": None, "aa_max": None}
         self.assertEqual(read_air_air_climate(None), empty)
         self.assertEqual(read_air_air_climate(_climate(state="unavailable")), empty)
 

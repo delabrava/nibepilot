@@ -24,11 +24,12 @@ backend, UI och tester.
 | 12. COP-kort i Översikten | 1.9.41.2 | se del 12 | `tests/test_cop_card.py` | 17 |
 | 13. Luft-luftvärmepump: visa och logga | 1.9.41.3–1.9.41.5 | se del 13 | `tests/test_air_air_view.py` | 22 |
 | 14. Väder och Elpris i simulering | 1.9.41.6–1.9.41.7 | `12450d3`, `bf6e2b0`, `353e1d3`, `86415db`, `33b44f2`, `4db866c` | `tests/test_fork_simulate_modules.py` | 16 |
+| 15. Luft-luftvärmepump: förslag på börvärde | 1.9.56.2 | se del 15 | `tests/test_air_air_advice.py` | 19 |
 
 Köra testerna:
 
 ```sh
-python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py tests/test_kpi_compressor_airflow_heater.py tests/test_cop_card.py tests/test_air_air_view.py tests/test_fork_simulate_modules.py
+python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py tests/test_kpi_compressor_airflow_heater.py tests/test_cop_card.py tests/test_air_air_view.py tests/test_fork_simulate_modules.py tests/test_air_air_advice.py
 ```
 
 `test_price_display_without_control.py::test_fork_version` kontrollerar
@@ -76,6 +77,7 @@ ser en ny version när forken ändras:
 | 1.9.41.6 | 2026-12-21 | Väder och Elpris kan köras i simulering: de räknas och visas men påverkar inte pumpen (del 14) |
 | 1.9.41.7 | 2026-12-21 | Streckad simulerad linje i 36 h-graferna för Väder och Elpris (del 14) |
 | 1.9.56.1 | 2026-12-23 | Synk med upstream 1.9.42–1.9.56 (`e7a6a21`): innegivaren tappas inte när värdet står still, sena svar från NibeGW räknas som bekräftade, pausen vid ändring utanför NibePilot blir 45 minuter i stället för 6 timmar, varning när pumpen slutar värma, säkrare varmvattenstopp, översikten i klarspråk, måltemperatur från HA och export av beslutsloggen. Forkens funktioner är kvar och dolda funktioner är fortfarande dolda |
+| 1.9.56.2 | 2026-12-26 | Luft-luftvärmepumpen: NibePilot föreslår och loggar ett börvärde, ett steg i taget mot inomhusmålet, utan att styra (del 15) |
 
 ---
 
@@ -704,6 +706,66 @@ brytaren nollställs med modulen och att texterna finns på båda språken.
 
 ---
 
+## 15. Luft-luftvärmepump: förslag på börvärde
+
+Version 1.9.56.2. Steg 2 av samstyrningen. NibePilot föreslår ett
+börvärde och loggar det, men skriver fortfarande aldrig till
+luft-luftvärmepumpen.
+
+### Bakgrund
+
+Luft-luftvärmepumpen har bättre COP än F750 i milt väder och ska därför
+ta grundlasten, med F750 som reserv. Fem dygn med data (20–25 december,
+0 till +4 °C ute) visade att F750 redan stod still på grundjusteringen
+nästan hela tiden och att HA-automationerna slog mellan börvärde 18 och 20
+8–22 gånger per dygn. Inne låg det i snitt på 20,8 °C mot målet 21,0. Ett
+prov med börvärdet låst på 19 (25–26 december, +3 till +7 °C) visade att
+pumpen går på dellast utan att slå av och på, men att rummet då hamnar på
+21,3 °C i snitt. Rummet ligger alltså ungefär 2–2,5 °C över börvärdet, och
+vid milt väder ligger målet 21,0 mellan 18 och 19.
+
+### Vad som ändrats
+
+**Backend** (`engine/air_air_advisor.py`, `main.py`, `config_store.py`,
+`ha_telemetry.py`, `history_store.py`)
+- Nytt avsnitt `air_air` i inställningarna: förslag på/av, avvikelse
+  (0,15 °C), minsta tid mellan ändringar (30 min), lägsta och högsta
+  börvärde (18 och 21 °C), startvärde (19 °C), tillägg under tysta timmar
+  (1 °C) och steg upp när F750 kör elpatron (på).
+- Regeln, varje cykel: BT50:s 15-minutersmedel minst 0,15 °C under målet
+  ger ett steg upp, minst 0,15 °C över ett steg ner, annars samma. Minst
+  30 minuter mellan ändringar, räknat också från när någon annan ändrat
+  pumpens börvärde. Under tysta timmar ligger förslaget ett steg högre.
+  Kör F750 elpatron och det är under målet blir det ett steg upp direkt,
+  en gång per gång elpatronen startar.
+- Förslaget hålls inom ett steg från det pumpen faktiskt står på. Så länge
+  HA-automationerna styr pumpen visar förslaget därför nästa drag härifrån
+  och drar inte iväg mot max eller min.
+- Stegstorlek och gränser läses också från climate-entiteten
+  (`target_temp_step`, `min_temp`, `max_temp`).
+- Förslaget sparas i historiken (`aa_suggested`, även i *7d Rådata (CSV)*)
+  och varje ändring loggas, till exempel "Förslag luft-luft: börvärde
+  19 → 18 °C (för varmt, medel 21.20 °C, mål 21.0 °C)". *Rensa loggen*
+  rensar både ändringar och förslag.
+
+**UI** (`index.html`, `air_air_view.js`, `forms.js`,
+`diagnostics_view.js`, `i18n.js`)
+- Brickan *Förslag* med börvärdet NibePilot skulle sätta och varför, orange
+  när det skiljer sig från pumpens börvärde.
+- Förslaget som streckad linje i grafens börvärdesdel och i grafens
+  pekruta.
+- Kortet *Förslag på börvärde (steg 2)* med inställningarna och en ?-text
+  som förklarar regeln.
+
+Provkört mot Eriks data (20–26 december): 4–12 loggade förslag per dygn,
+mot 8–22 omslag per dygn från automationerna.
+
+`tests/test_air_air_advice.py` kontrollerar standardvärdena, stegen upp
+och ner, hålltiden, gränserna, halva grader, tysta timmar, elpatronregeln,
+att förslaget inte drar iväg, loggtexten, lagringen och loggens API.
+
+---
+
 ## Inte gjort ännu
 
 - Inget av detta är skickat som pull request till upstream.
@@ -711,9 +773,9 @@ brytaren nollställs med modulen och att texterna finns på båda språken.
   pausen på 6 timmar.
 - COP med flödesmätaren BF1 (EP14) och en jämförelse mellan de tre
   sätten att räkna COP.
-- Samstyrning med luft-luftvärmepumpen (steg 2 och 3): först ett
-  rådgivande läge som visar vilket börvärde NibePilot skulle sätta, sedan
-  styrning av börvärdet så att den går ner i vila i stället för att
-  stängas av.
+- Samstyrning med luft-luftvärmepumpen, steg 3: NibePilot sätter
+  börvärdet själv (egen på/av-brytare), tysta timmar som schema, och en
+  utetemperaturgräns där F750 tar över. Gränsen kräver data från kallare
+  väder.
 - Simulerade värden för Väder och Elpris i historiken, för att kunna
   jämföra över flera dygn i efterhand.

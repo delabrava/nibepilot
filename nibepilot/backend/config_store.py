@@ -409,6 +409,18 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "low_cpr_freq_hz": 35.0,
         "cold_outdoor_limit_c": -5.0,
     },
+    # fork 1.9.41.6: advisory setpoint for the air-air heat pump (step 2).
+    # NibePilot only suggests and logs a setpoint, it never writes it.
+    "air_air": {
+        "advice_enabled": True,
+        "band_c": 0.15,
+        "hold_min": 30,
+        "min_setpoint_c": 18.0,
+        "max_setpoint_c": 21.0,
+        "start_setpoint_c": 19.0,
+        "quiet_step_c": 1.0,
+        "heater_boost_enabled": True,
+    },
     "ha_publish": {
         "enabled": True,
         "entity_prefix": "nibepilot",
@@ -682,6 +694,12 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("fan", "humidity_hold_min"): (0, 240),
     ("fan", "low_cpr_freq_hz"): (0.0, 150.0),
     ("fan", "cold_outdoor_limit_c"): (-40.0, 20.0),
+    ("air_air", "band_c"): (0.05, 1.0),
+    ("air_air", "hold_min"): (5, 240),
+    ("air_air", "min_setpoint_c"): (10.0, 30.0),
+    ("air_air", "max_setpoint_c"): (10.0, 30.0),
+    ("air_air", "start_setpoint_c"): (10.0, 30.0),
+    ("air_air", "quiet_step_c"): (0.0, 3.0),
 }
 
 

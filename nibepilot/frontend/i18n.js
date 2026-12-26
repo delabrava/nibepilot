@@ -60,6 +60,22 @@ window.NIBEPILOT_I18N = {
     sub_airair_chart: "Innetemperatur (BT50) mot mål, luft-luftvärmepumpens börvärde och NibePilots kurvjustering på F750.",
     card_airair_log: "Ändringar",
     btn_airair_clear_log: "Rensa loggen",
+    card_airair_advice: "Förslag på börvärde (steg 2)",
+    sub_airair_advice: "NibePilot räknar ut vilket börvärde den skulle ge luft-luftvärmepumpen och loggar det. Ingenting skickas till pumpen.",
+    leg_air_air_suggested: "NibePilots förslag",
+    lbl_aa_advice: "Föreslå börvärde",
+    desc_aa_advice: "Ett steg i taget mot inomhusmålet, efter BT50:s 15-minutersmedel. Bara förslag, luft-luftvärmepumpen styrs inte.",
+    lbl_aa_band: "Ändra när medlet avviker mer än",
+    desc_aa_band: "Från målet, åt båda hållen.",
+    lbl_aa_hold: "Minsta tid mellan ändringar",
+    desc_aa_hold: "Räknas också från när någon annan ändrat pumpens börvärde.",
+    lbl_aa_min: "Lägsta börvärde (vila)",
+    lbl_aa_max: "Högsta börvärde",
+    lbl_aa_start: "Startvärde",
+    lbl_aa_quiet_step: "Tillägg under tysta timmar",
+    desc_aa_quiet_step: "Quiet-fläkten ger mindre värme, så förslaget ligger så här mycket högre när tysta timmar är på.",
+    lbl_aa_heater_boost: "Ett steg upp när F750 kör elpatron",
+    desc_aa_heater_boost: "Bara när det är under målet. Väntar inte på hålltiden.",
     airair_clear_confirm: "Rensa alla loggade ändringar för luft-luftvärmepumpen? Historiken i grafen påverkas inte.",
     sub_airair_log: "Varje gång läge, börvärde eller fläktläge ändras, med innetemperaturen just då.",
     intro_weather_title: "Väderprognosreglering",
@@ -944,6 +960,22 @@ window.NIBEPILOT_I18N = {
     sub_airair_chart: "Indoor temperature against target, the air-air setpoint and NibePilot's curve offset.",
     card_airair_log: "Changes",
     btn_airair_clear_log: "Clear log",
+    card_airair_advice: "Setpoint suggestion (step 2)",
+    sub_airair_advice: "NibePilot works out the setpoint it would give the air-air heat pump and logs it. Nothing is sent to the unit.",
+    leg_air_air_suggested: "NibePilot's suggestion",
+    lbl_aa_advice: "Suggest setpoint",
+    desc_aa_advice: "One step at a time towards the indoor target, from the 15 min BT50 average. Advice only, the air-air unit is not controlled.",
+    lbl_aa_band: "Change when the average is off by more than",
+    desc_aa_band: "From the target, either way.",
+    lbl_aa_hold: "Minimum time between changes",
+    desc_aa_hold: "Also counted from when someone else changed the unit's setpoint.",
+    lbl_aa_min: "Lowest setpoint (idle)",
+    lbl_aa_max: "Highest setpoint",
+    lbl_aa_start: "Start value",
+    lbl_aa_quiet_step: "Addition during quiet hours",
+    desc_aa_quiet_step: "The quiet fan gives less heat, so the suggestion is this much higher while quiet hours are on.",
+    lbl_aa_heater_boost: "One step up while the F750 runs its immersion heater",
+    desc_aa_heater_boost: "Only below target. Does not wait for the hold time.",
     airair_clear_confirm: "Clear all logged air-air heat pump changes? The chart history is not affected.",
     sub_airair_log: "Every change of mode, setpoint or fan mode, with the indoor temperature at that moment.",
     intro_weather_title: "Weather Forecast Regulation",
@@ -1774,6 +1806,12 @@ window.NIBEPILOT_I18N = {
 /* Beginner-friendly feature & mode explanations (triggered on ON/OFF toggle or ? click) */
 window.NIBEPILOT_HELP = {
   sv: {
+    "air_air.advice_enabled": {
+      title: "Förslag på börvärde för luft-luftvärmepumpen",
+      what: "Luft-luftvärmepumpen tar grundlasten och F750 är reserv. Rummet hamnar ungefär 2–2,5 °C över luft-luftvärmepumpens börvärde, så vid milt väder ligger målet 21,0 °C mellan 18 och 19. NibePilot flyttar därför förslaget ett steg i taget i stället för att slå mellan 18 och 20.",
+      on: "Var 15:e minut-medel av BT50: minst 0,15 °C under målet ger ett steg upp, minst 0,15 °C över ger ett steg ner, annars samma. Minst 30 minuter mellan ändringar. Under tysta timmar ligger förslaget ett steg högre. Kör F750 elpatron och det är under målet blir det ett steg upp direkt. Förslaget hålls inom ett steg från det pumpen faktiskt står på, så det visar alltid nästa drag härifrån.",
+      tip: "Det här är steg 2: bara förslag och logg. Jämför den streckade linjen med det börvärde pumpen faktiskt hade innan styrningen kopplas in i steg 3."
+    },
     "indoor.warm_fast_enabled": {
       title: "Snabbare sänkning när det är för varmt inne",
       what: "Tempot snittar innegivaren länge (60 min på Försiktig) och väntar en hålltid (75 min) mellan ändringar. Vid kamin eller sol blir sänkningen då sen. Med det här valet på räknas en sänkning på snittet de senaste 15 min och den väntar inte på hålltiden. Var gränsen går bestäms av Förstärkning och Dödzon, inte av det här valet.",
@@ -2052,6 +2090,12 @@ window.NIBEPILOT_HELP = {
     }
   },
   en: {
+    "air_air.advice_enabled": {
+      title: "Setpoint suggestion for the air-air heat pump",
+      what: "The air-air heat pump carries the base load and the F750 is the backup. The room ends up about 2–2.5 °C above the air-air setpoint, so in mild weather a 21.0 °C target lies between 18 and 19. NibePilot therefore moves the suggestion one step at a time instead of switching between 18 and 20.",
+      on: "15 min BT50 average: at least 0.15 °C below target gives one step up, at least 0.15 °C above one step down, otherwise unchanged. At least 30 minutes between changes. During quiet hours the suggestion is one step higher. When the F750 runs its immersion heater below target it steps up at once. The suggestion stays within one step of the unit's actual setpoint, so it always shows the next move from here.",
+      tip: "This is step 2: advice and log only. Compare the dashed line with the setpoint the unit actually had before control is switched on in step 3."
+    },
     "indoor.warm_fast_enabled": {
       title: "Faster lowering when it is too warm inside",
       what: "The pace averages the indoor sensor for a long time (60 min on Cautious) and waits a hold time (75 min) between changes. With a fireplace or sun the lowering then comes late. With this option on, a lowering uses the average of the last 15 min and does not wait for the hold time. Where the limit is is set by Gain and Dead band, not by this option.",
