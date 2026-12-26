@@ -25,11 +25,12 @@ backend, UI och tester.
 | 13. Luft-luftvärmepump: visa och logga | 1.9.41.3–1.9.41.5 | se del 13 | `tests/test_air_air_view.py` | 22 |
 | 14. Väder och Elpris i simulering | 1.9.41.6–1.9.41.7 | `12450d3`, `bf6e2b0`, `353e1d3`, `86415db`, `33b44f2`, `4db866c` | `tests/test_fork_simulate_modules.py` | 16 |
 | 15. Luft-luftvärmepump: förslag på börvärde | 1.9.56.2 | se del 15 | `tests/test_air_air_advice.py` | 19 |
+| 16. Varmvatten: Ekonomi vid vila, duschdiagram för två veckor | 1.9.56.3 | se del 16 | `tests/test_fix_1963_minimise_economy.py`, `tests/test_fix_1957_vvai_two_weeks.py` | 6 |
 
 Köra testerna:
 
 ```sh
-python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py tests/test_kpi_compressor_airflow_heater.py tests/test_cop_card.py tests/test_air_air_view.py tests/test_fork_simulate_modules.py tests/test_air_air_advice.py
+python -m pytest -q tests/test_f750_bt61_bt62.py tests/test_config_import_export.py tests/test_defrosting_time_43066.py tests/test_cop_f750.py tests/test_f750_gp1_43181.py tests/test_price_display_without_control.py tests/test_fork_warm_fast.py tests/test_kpi_compressor_airflow_heater.py tests/test_cop_card.py tests/test_air_air_view.py tests/test_fork_simulate_modules.py tests/test_air_air_advice.py tests/test_fix_1963_minimise_economy.py tests/test_fix_1957_vvai_two_weeks.py
 ```
 
 `test_price_display_without_control.py::test_fork_version` kontrollerar
@@ -78,6 +79,7 @@ ser en ny version när forken ändras:
 | 1.9.41.7 | 2026-12-21 | Streckad simulerad linje i 36 h-graferna för Väder och Elpris (del 14) |
 | 1.9.56.1 | 2026-12-23 | Synk med upstream 1.9.42–1.9.56 (`e7a6a21`): innegivaren tappas inte när värdet står still, sena svar från NibeGW räknas som bekräftade, pausen vid ändring utanför NibePilot blir 45 minuter i stället för 6 timmar, varning när pumpen slutar värma, säkrare varmvattenstopp, översikten i klarspråk, måltemperatur från HA och export av beslutsloggen. Forkens funktioner är kvar och dolda funktioner är fortfarande dolda |
 | 1.9.56.2 | 2026-12-26 | Luft-luftvärmepumpen: NibePilot föreslår och loggar ett börvärde, ett steg i taget mot inomhusmålet, utan att styra (del 15) |
+| 1.9.56.3 | 2026-12-26 | Två delar plockade från upstream 1.9.57 och 1.9.63: varmvattnet sätts på Ekonomi när VV-AI vilar, och duschdiagram för två veckor (del 16) |
 
 ---
 
@@ -763,6 +765,43 @@ mot 8–22 omslag per dygn från automationerna.
 `tests/test_air_air_advice.py` kontrollerar standardvärdena, stegen upp
 och ner, hålltiden, gränserna, halva grader, tysta timmar, elpatronregeln,
 att förslaget inte drar iväg, loggtexten, lagringen och loggens API.
+
+---
+
+## 16. Varmvatten: Ekonomi vid vila och duschdiagram för två veckor
+
+Version 1.9.56.3. Två utvalda delar från upstream. Resten av upstream
+1.9.57–1.9.63 är inte med.
+
+### Ekonomi när varmvattnet vilar (upstream 1.9.63, `efbc3bb`)
+
+När VV-AI vilar skriver NibePilot period 0, men pumpen laddar ändå
+när tanken går under starttemperaturen för sitt varmvattenläge.
+Tidigare lämnades läget orört. Hade komfortgolvet eller en planerad
+laddning nyss satt Normal eller Lyx låg det kvar, och pumpen laddade redan
+vid det lägets högre starttemperatur.
+
+Nu skrivs Ekonomi tillsammans med period 0 varje gång varmvattnet vilar,
+oavsett om det är VV-AI, elpriset eller bortaläget som vill det. Står läget
+redan på Ekonomi skrivs inget. När vilan är slut skrivs det läge som då
+gäller. Det är inget garanterat stopp: pumpen laddar fortfarande under
+starttemperaturen för Ekonomi.
+
+Ändringen är i `ha_controls.py`. Upstreams namnbyte från *Stopp* till
+*Minimera (period 0)* (1.9.60) är inte med.
+
+### Duschdiagram för två veckor (upstream 1.9.57 del E, `6dfa3f4`)
+
+Med *VV-AI Inlärningscykel* på 2 veckor visar dagkorten och veckografen
+både denna vecka och den andra veckan, med samma skala. Timmar som inte är
+inlärda än är grå och märkta *Inte inlärt än*. Vid årsskiftet 2026/2027 är
+både v. 53 och v. 1 udda, och då visas de jämna veckorna från v. 52.
+
+Med cykeln på 1 vecka visas en vecka, som förut. Diagrammet ändrar inte
+styrningen.
+
+Ändringarna är i `engine/vv_ai.py`, `app.js`, `charts.js`, `styles.css` och
+`i18n.js`. Övriga delar av 1.9.57 (F–K) är inte med.
 
 ---
 
