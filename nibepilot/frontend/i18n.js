@@ -1850,7 +1850,7 @@ window.NIBEPILOT_HELP = {
     },
     "chart_vvai": {
       title: "Så läser du VV-AI-veckografen",
-      what: "Visar måndag till söndag. Överst när ditt hushåll brukar tappa varmvatten (inlärt fall i BT6).",
+      what: "Visar måndag till söndag. Överst när ditt hushåll brukar tappa varmvatten (inlärt fall i BT6). Med 2 veckors inlärningscykel visas den andra veckan i en egen del under, med samma skala. Grå timmar är inte inlärda än.",
       on: "Under: planerad laddtemperatur per timme. Gröna timmar är de billigaste som valts före förbrukningstopparna; samma timmar är grönmarkerade överst.",
       tip: "Tips: Den streckade linjen visar vilken timme i veckan det är nu."
     },
@@ -2134,7 +2134,7 @@ window.NIBEPILOT_HELP = {
     },
     "chart_vvai": {
       title: "How to read the HW-AI weekly chart",
-      what: "Shows Monday to Sunday. Top: when your household usually draws hot water (learned BT6 drop).",
+      what: "Shows Monday to Sunday. Top: when your household usually draws hot water (learned BT6 drop). With a 2-week learning cycle the other week has its own part below, on the same scale. Grey hours are not learned yet.",
       on: "Below: planned charge temperature per hour. Green hours are the cheapest ones chosen before the usage peaks; the same hours are shaded green on top.",
       tip: "Tip: The dashed line marks the current hour of the week."
     },

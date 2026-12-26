@@ -1756,60 +1756,94 @@
       // v1.9.23: while VV-AI has not learnt any draw yet, one line says
       // so instead of an empty "usual shower" row on every day card.
       const anyPeak = wk.some((s) => Number(s.profile_drop_c || 0) >= 1.5);
+      const otherWk = cycleWeeks === 2 && vvai.other_week && Array.isArray(vvai.other_week.profile_drop_c) ? vvai.other_week : null;
+      const obsCur = Array.isArray(vvai.observed_168) ? vvai.observed_168 : null;
       let cardsHtml = "";
       if (statusNotes.length) {
         cardsHtml += `<div class="vvai-learning-note" style="grid-column: 1 / -1;">${escapeHtml(statusNotes.join(" · "))}</div>`;
       } else if (!anyPeak) {
         cardsHtml += `<div class="vvai-learning-note" style="grid-column: 1 / -1;">${escapeHtml(t("vv_learning_note"))}</div>`;
       }
-      for (let d = 0; d < 7; d++) {
-        const slice = wk.slice(d * 24, (d + 1) * 24);
-        const totalDrop = slice.reduce((acc, s) => acc + Number(s.profile_drop_c || 0), 0);
-        const pct = Math.min(100, Math.round((totalDrop / 12.0) * 100));
+      if (otherWk) {
+        const curParWord = vvai.active_week_parity === "even" ? (isEnLang ? "even" : "jämn") : (isEnLang ? "odd" : "udda");
+        const curHead = isEnLang
+          ? `This week (${isoWk ? `W${isoWk}, ` : ""}${curParWord})`
+          : `Denna vecka (${isoWk ? `v. ${isoWk}, ` : ""}${curParWord})`;
+        cardsHtml += `<div class="vvai-week-heading">${escapeHtml(curHead)}</div>`;
+      }
+      const renderDayRow = (drops, obsArr, isCurrentWeek) => {
+        let rowHtml = "";
+        for (let d = 0; d < 7; d++) {
+          const sliceDrops = drops.slice(d * 24, (d + 1) * 24);
+          const sliceObs = obsArr ? obsArr.slice(d * 24, (d + 1) * 24) : null;
+          const allUnobs = sliceObs ? sliceObs.every((ok) => !ok) : false;
+          const totalDrop = sliceDrops.reduce((acc, v) => acc + Number(v || 0), 0);
+          const pct = Math.min(100, Math.round((totalDrop / 12.0) * 100));
 
-        let levelLbl = t("vv_day_none");
-        if (totalDrop >= 6.0) levelLbl = t("vv_usage_high");
-        else if (totalDrop >= 3.0) levelLbl = t("vv_usage_med");
-        else if (totalDrop >= 1.0) levelLbl = t("vv_usage_low");
+          let levelLbl = allUnobs ? (isEnLang ? "Not learned yet" : "Inte inlärt än") : t("vv_day_none");
+          if (!allUnobs) {
+            if (totalDrop >= 6.0) levelLbl = t("vv_usage_high");
+            else if (totalDrop >= 3.0) levelLbl = t("vv_usage_med");
+            else if (totalDrop >= 1.0) levelLbl = t("vv_usage_low");
+          }
 
-        const peakHours = slice
-          .filter((s) => Number(s.profile_drop_c || 0) >= 1.5)
-          .sort((a, b) => Number(b.profile_drop_c) - Number(a.profile_drop_c))
-          .slice(0, 2)
-          .map((s) => s.hour_of_week % 24)
-          .sort((a, b) => a - b)
-          .map((h) => `${String(h).padStart(2, "0")}:00`);
+          const peakHours = sliceDrops
+            .map((v, h) => ({ h, v: Number(v || 0) }))
+            .filter((x) => x.v >= 1.5)
+            .sort((a, b) => b.v - a.v)
+            .slice(0, 2)
+            .map((x) => x.h)
+            .sort((a, b) => a - b)
+            .map((h) => `${String(h).padStart(2, "0")}:00`);
 
-        const cheapHours = slice.filter((s) => s.cheap_selected).map((s) => s.hour_of_week % 24);
-        const planHours = slice.filter((s) => Number(s.mode || 0) > 0).map((s) => s.hour_of_week % 24);
-        const chosenHours = cheapHours.length ? cheapHours : planHours;
-        const maxPlanTemp = slice.reduce((m, s) => Math.max(m, Number(s.plan_temp_c || 0)), 0);
+          let chargeHtml = "";
+          if (isCurrentWeek) {
+            const slice = wk.slice(d * 24, (d + 1) * 24);
+            const cheapHours = slice.filter((s) => s.cheap_selected).map((s) => s.hour_of_week % 24);
+            const planHours = slice.filter((s) => Number(s.mode || 0) > 0).map((s) => s.hour_of_week % 24);
+            const chosenHours = cheapHours.length ? cheapHours : planHours;
+            const maxPlanTemp = slice.reduce((m, s) => Math.max(m, Number(s.plan_temp_c || 0)), 0);
+            let chargeText = t("vv_day_rest");
+            let isChargingDay = false;
+            if (chosenHours.length > 0 && maxPlanTemp > 0) {
+              isChargingDay = hwEnabled;
+              const rangeStr = formatContiguousHourRanges(chosenHours);
+              chargeText = `⚡ ${rangeStr} → ${maxPlanTemp.toFixed(0)}°C`;
+            }
+            chargeHtml = `<div class="vvai-charge-tag ${isChargingDay ? "" : "idle"}">${escapeHtml(chargeText)}</div>`;
+          }
 
-        let chargeText = t("vv_day_rest");
-        let isChargingDay = false;
-        if (chosenHours.length > 0 && maxPlanTemp > 0) {
-          isChargingDay = hwEnabled;
-          const rangeStr = formatContiguousHourRanges(chosenHours);
-          chargeText = `⚡ ${rangeStr} → ${maxPlanTemp.toFixed(0)}°C`;
+          const showPeaks = isCurrentWeek ? anyPeak : drops.some((v) => Number(v || 0) >= 1.5);
+          rowHtml += `
+            <div class="vvai-day-card ${isCurrentWeek && d === curDay ? "is-today" : ""}"${allUnobs ? ' style="opacity:0.65;"' : ""}>
+              <div class="vvai-day-head">
+                <span>${escapeHtml(fullDayNames[d])}</span>
+                ${isCurrentWeek && d === curDay ? `<span style="color: var(--accent); font-size: 11px;">● ${isEnLang ? "Now" : "Nu"}</span>` : ""}
+              </div>
+              <div class="vvai-usage-bar-track">
+                <div class="vvai-usage-bar-fill" style="width: ${pct}%;"></div>
+              </div>
+              <div class="vvai-day-meta">
+                <div>${escapeHtml(levelLbl)}</div>
+                ${showPeaks ? `<div style="margin-top: 3px;">${escapeHtml(t("vv_day_peaks"))}: <strong>${
+                  peakHours.length ? peakHours.map((h) => `<span class="nowrap">${escapeHtml(h)}</span>`).join(", ") : "—"
+                }</strong></div>` : ""}
+              </div>
+              ${chargeHtml}
+            </div>`;
         }
+        return rowHtml;
+      };
 
-        cardsHtml += `
-          <div class="vvai-day-card ${d === curDay ? "is-today" : ""}">
-            <div class="vvai-day-head">
-              <span>${escapeHtml(fullDayNames[d])}</span>
-              ${d === curDay ? `<span style="color: var(--accent); font-size: 11px;">● ${state.lang === "en" ? "Now" : "Nu"}</span>` : ""}
-            </div>
-            <div class="vvai-usage-bar-track">
-              <div class="vvai-usage-bar-fill" style="width: ${pct}%;"></div>
-            </div>
-            <div class="vvai-day-meta">
-              <div>${escapeHtml(levelLbl)}</div>
-              ${anyPeak ? `<div style="margin-top: 3px;">${escapeHtml(t("vv_day_peaks"))}: <strong>${
-                peakHours.length ? peakHours.map((h) => `<span class="nowrap">${escapeHtml(h)}</span>`).join(", ") : "—"
-              }</strong></div>` : ""}
-            </div>
-            <div class="vvai-charge-tag ${isChargingDay ? "" : "idle"}">${escapeHtml(chargeText)}</div>
-          </div>`;
+      cardsHtml += renderDayRow(wk.map((s) => Number(s.profile_drop_c || 0)), obsCur, true);
+      if (otherWk) {
+        const oPar = otherWk.parity === "even" ? (isEnLang ? "even" : "jämn") : (isEnLang ? "odd" : "udda");
+        const oParCap = otherWk.parity === "even" ? (isEnLang ? "Even" : "Jämna") : (isEnLang ? "Odd" : "Udda");
+        const oHead = otherWk.is_prev_week
+          ? (isEnLang ? `Last week (W${otherWk.iso_week}, ${oPar})` : `Förra veckan (v. ${otherWk.iso_week}, ${oPar})`)
+          : (isEnLang ? `${oParCap} weeks (most recent W${otherWk.iso_week})` : `${oParCap} veckor (senast v. ${otherWk.iso_week})`);
+        cardsHtml += `<div class="vvai-week-heading">${escapeHtml(oHead)}</div>`;
+        cardsHtml += renderDayRow(otherWk.profile_drop_c, Array.isArray(otherWk.observed) ? otherWk.observed : null, false);
       }
       dayGrid.innerHTML = cardsHtml;
     }

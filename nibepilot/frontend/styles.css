@@ -3069,6 +3069,16 @@ input[type="range"].apple-range::-moz-range-thumb {
 .weekly-bullet { padding-left: 14px; position: relative; }
 .weekly-bullet::before { content: "•"; position: absolute; left: 2px; color: var(--muted, inherit); }
 
+/* v1.9.57 (upstream): heading above each week at 2-week learning */
+.vvai-week-heading {
+  grid-column: 1 / -1;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-top: 6px;
+}
+.vvai-week-heading:first-child { margin-top: 0; }
+
 /* v1.9.23: one line while VV-AI has not learnt any draw yet */
 .vvai-learning-note {
   font-size: 12.5px;
