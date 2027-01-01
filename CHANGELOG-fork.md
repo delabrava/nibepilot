@@ -26,6 +26,7 @@ backend, UI och tester.
 | 14. Väder och Elpris i simulering | 1.9.41.6–1.9.41.7 | `12450d3`, `bf6e2b0`, `353e1d3`, `86415db`, `33b44f2`, `4db866c` | `tests/test_fork_simulate_modules.py` | 16 |
 | 15. Luft-luftvärmepump: förslag på börvärde | 1.9.56.2 | se del 15 | `tests/test_air_air_advice.py` | 19 |
 | 16. Varmvatten: Ekonomi vid vila, duschdiagram för två veckor | 1.9.56.3 | se del 16 | `tests/test_fix_1963_minimise_economy.py`, `tests/test_fix_1957_vvai_two_weeks.py` | 6 |
+| 17. Extra rumsgivare i historiken | 1.9.56.4 | se del 17 | `tests/test_extra_room_history.py` | 9 |
 
 Köra testerna:
 
@@ -80,6 +81,7 @@ ser en ny version när forken ändras:
 | 1.9.56.1 | 2026-12-23 | Synk med upstream 1.9.42–1.9.56 (`e7a6a21`): innegivaren tappas inte när värdet står still, sena svar från NibeGW räknas som bekräftade, pausen vid ändring utanför NibePilot blir 45 minuter i stället för 6 timmar, varning när pumpen slutar värma, säkrare varmvattenstopp, översikten i klarspråk, måltemperatur från HA och export av beslutsloggen. Forkens funktioner är kvar och dolda funktioner är fortfarande dolda |
 | 1.9.56.2 | 2026-12-26 | Luft-luftvärmepumpen: NibePilot föreslår och loggar ett börvärde, ett steg i taget mot inomhusmålet, utan att styra (del 15) |
 | 1.9.56.3 | 2026-12-26 | Två delar plockade från upstream 1.9.57 och 1.9.63: varmvattnet sätts på Ekonomi när VV-AI vilar, och duschdiagram för två veckor (del 16) |
+| 1.9.56.4 | 2027-01-01 | Extra rumsgivare 1 och 2 sparas i historiken och rådata-CSV:n, visas i luft-luftsidans graf, och får egna namn (del 17) |
 
 ---
 
@@ -802,6 +804,35 @@ styrningen.
 
 Ändringarna är i `engine/vv_ai.py`, `app.js`, `charts.js`, `styles.css` och
 `i18n.js`. Övriga delar av 1.9.57 (F–K) är inte med.
+
+---
+
+## 17. Extra rumsgivare i historiken
+
+Version 1.9.56.4.
+
+### Bakgrund
+
+Huset har två zoner: radiatordelen, där luft-luftvärmepumpen och
+innegivaren sitter, och golvvärmedelen. Inför samstyrningen i steg 3
+behövs temperaturen i båda zonerna över flera dygn. De extra rumsgivarna
+lästes bara av i stunden och sparades inte.
+
+### Vad som ändrats
+
+- **Historik:** extra rumsgivare 1 och 2 sparas varje minut, precis som
+  innegivaren. Givare som inte är valda sparas som tomma.
+- **Rådata (CSV):** exporten för 7 dygn har två nya kolumner,
+  `extra_room_1` och `extra_room_2`.
+- **Luft-luftsidan:** de valda extra givarna visas som egna brickor och
+  som egna linjer i grafens inne-panel, bredvid innegivaren. Verktygstipset
+  visar också deras värden.
+- **Egna namn:** under *Husprofil* finns två nya fält där givarna kan
+  döpas, till exempel *Golvvärmedel*. Namnet syns på luft-luftsidan och i
+  listan över entiteter.
+
+Ändringen styr ingenting. Ändringarna är i `history_store.py`,
+`air_air_view.js`, `forms.js` och `i18n.js`.
 
 ---
 
