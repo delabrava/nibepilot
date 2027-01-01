@@ -255,6 +255,9 @@ class HistoryStore:
                 ("aa_mode", "TEXT"),
                 ("aa_fan_mode", "TEXT"),
                 ("aa_suggested", "REAL"),  # fork 1.9.41.6: advisory setpoint
+                # fork 1.9.56.4: extra room sensors (e.g. a second heating zone)
+                ("extra_room_1", "REAL"),
+                ("extra_room_2", "REAL"),
             ):
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE telemetry ADD COLUMN {col_name} {col_type}")
@@ -733,8 +736,9 @@ class HistoryStore:
                     ts, outdoor_temp, indoor_temp_s1, supply_temp_s1, calc_supply_s1, return_temp,
                     brine_in, brine_out, brine_in_2, brine_out_2, hotwater_top, degree_minutes, compressor_freq,
                     heater_power, pump_power_kw, house_power_kw, priority_mode, offset_s1, price, cpr_start,
-                    aa_setpoint, aa_current_temp, aa_mode, aa_fan_mode, aa_suggested
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    aa_setpoint, aa_current_temp, aa_mode, aa_fan_mode, aa_suggested,
+                    extra_room_1, extra_room_2
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now,
@@ -762,6 +766,8 @@ class HistoryStore:
                     telemetry.get("aa_mode"),
                     telemetry.get("aa_fan_mode"),
                     telemetry.get("aa_suggested"),
+                    telemetry.get("extra_room_1"),
+                    telemetry.get("extra_room_2"),
                 ),
             )
             if not need_rollup:
@@ -1367,6 +1373,8 @@ class HistoryStore:
             "priority_mode", "offset_s1", "price", "cpr_start",
             # fork 1.9.41.4: air-air heat pump (read only)
             "aa_setpoint", "aa_current_temp", "aa_mode", "aa_fan_mode", "aa_suggested",
+            # fork 1.9.56.4: extra room sensors
+            "extra_room_1", "extra_room_2",
         ]
         buf = io.StringIO()
         writer = csv.writer(buf)
