@@ -46,6 +46,23 @@
     return String(ents.air_air_climate || "").trim();
   }
 
+  // fork 1.9.56.4: mapped extra room sensors (e.g. the floor-heating zone),
+  // shown next to BT50 so both zones can be compared.
+  const EXTRA_ROOM_DEFAULT = { extra_room_1: ["Övervåning", "Upstairs"], extra_room_2: ["Källare / Sovrum", "Basement"] };
+  NP.airAirExtraRooms = function airAirExtraRooms(cfg) {
+    const c = cfg || (NP.state && NP.state.config) || {};
+    const ents = c.entities || {};
+    const hp = c.house_profile || {};
+    const en = isEn();
+    return ["extra_room_1", "extra_room_2"]
+      .filter((k) => String(ents[k] || "").trim())
+      .map((k) => {
+        const own = String(hp[`${k}_label`] || "").trim();
+        const def = EXTRA_ROOM_DEFAULT[k];
+        return { key: k, label: own && !(en && own === def[0]) ? own : en ? def[1] : def[0] };
+      });
+  };
+
   // Number of setpoint changes in the last 24 h of history.
   NP.airAirSetpointChanges24h = function airAirSetpointChanges24h(hist, nowTs) {
     const rows = Array.isArray(hist) ? hist : [];
@@ -106,6 +123,7 @@
     const running = tel.aa_mode && tel.aa_mode !== "off";
     const tiles = [
       { label: en ? "Indoor (BT50)" : "Inne (BT50)", val: fmt(tel.indoor_temp_s1, 2, " °C"), sub: target !== null ? `${en ? "Target" : "Mål"}: ${fmt(target, 1, " °C")}` : "", cls: "accent" },
+      ...NP.airAirExtraRooms(state.config).map((r) => ({ label: r.label, val: fmt(tel[r.key], 1, " °C"), sub: en ? "Extra sensor" : "Extra givare" })),
       { label: en ? "Mode" : "Läge", val: modeName(tel.aa_mode), cls: running ? "green" : "" },
       { label: en ? "Setpoint" : "Börvärde", val: sp === null ? "—" : `${sp.toFixed(sp % 1 ? 1 : 0)} °C` },
       { label: en ? "Fan" : "Fläkt", val: tel.aa_fan_mode ? String(tel.aa_fan_mode) : "—" },
@@ -233,6 +251,18 @@
     );
     const slot = NP.slotSeconds(hist);
     const pts = (key) => hist.map((p) => [Number(p.ts), num(p[key])]);
+    const rooms = NP.airAirExtraRooms(state.config);
+    const roomColors = [col.ret, col.outdoor];
+    const legend = document.getElementById("airAirLegendRooms");
+    if (legend) {
+      const keys = ["ret", "outdoor"];
+      legend.style.display = rooms.length ? "contents" : "none";
+      legend.innerHTML = rooms
+        .map((r, i) => `<span class="legend-item"><span class="legend-line" data-ck="${keys[i]}"></span>${NP.escapeHtml(r.label)} °C</span>`)
+        .join("");
+      if (NP.paintLegendKeys) NP.paintLegendKeys(legend);
+    }
+    const roomSeries = rooms.map((r, i) => ({ label: r.label, color: roomColors[i], width: 2, points: pts(r.key), valueFmt: (v) => `${v.toFixed(1)}°` }));
     const t0 = Number(hist[0].ts);
     const t1 = Number(hist[hist.length - 1].ts);
     NP.drawPanels(canvas, {
@@ -242,12 +272,13 @@
       panels: [
         {
           weight: 2.2,
-          title: en ? "Indoor (BT50) °C" : "Inne (BT50) °C",
+          title: rooms.length ? (en ? "Indoor °C" : "Inne °C") : en ? "Indoor (BT50) °C" : "Inne (BT50) °C",
           unit: "°",
           minSpan: 2,
           series: [
             { label: en ? "Target" : "Mål", color: col.target, width: 1.6, dash: [5, 4], points: [[t0, target], [t1, target]], valueFmt: (v) => `${v.toFixed(1)}°` },
-            { label: en ? "Indoor" : "Inne", color: col.supply, width: 2.4, points: pts("indoor_temp_s1"), valueFmt: (v) => `${v.toFixed(1)}°` },
+            { label: rooms.length ? "BT50" : en ? "Indoor" : "Inne", color: col.supply, width: 2.4, points: pts("indoor_temp_s1"), valueFmt: (v) => `${v.toFixed(1)}°` },
+            ...roomSeries,
           ],
         },
         {
@@ -276,6 +307,7 @@
         return (
           `<strong>${NP.escapeHtml(fmtTime(p.ts))}</strong>` +
           NP.tipRow(col.supply, en ? "Indoor (BT50)" : "Inne (BT50)", degC(num(p.indoor_temp_s1))) +
+          rooms.map((r, i) => NP.tipRow(roomColors[i], r.label, degC(num(p[r.key])))).join("") +
           NP.tipRow(col.target, en ? "Target" : "Mål", degC(target), true) +
           NP.tipRow(col.airAir, en ? "Air-air setpoint" : "Luft-luft börvärde", degC(num(p.aa_setpoint), 0)) +
           NP.tipRow(col.airAir, en ? "NibePilot's suggestion" : "NibePilots förslag", degC(num(p.aa_suggested), 0), true) +

@@ -163,6 +163,25 @@
       </div>`;
   }
 
+  // fork 1.9.56.4: extra room sensors carry the name the user gave them.
+  function extraRoomEntityLabel(key) {
+    const { t } = NP;
+    const hp = (NP.state && NP.state.config && NP.state.config.house_profile) || {};
+    const own = String(hp[`${key}_label`] || "").trim();
+    const n = key.endsWith("2") ? "2" : "1";
+    const defaults = { extra_room_1: "Övervåning", extra_room_2: "Källare / Sovrum" };
+    return own && own !== defaults[key] ? t("ent_extra_room_named").replace("{n}", n).replace("{name}", own) : t(`ent_${key}`);
+  }
+
+  function textField(path, labelKey, val, placeholder = "") {
+    const { t, escapeHtml } = NP;
+    return `
+      <div class="field">
+        <label>${escapeHtml(t(labelKey))}</label>
+        <input type="text" autocomplete="off" maxlength="40" data-cfg-str="${escapeHtml(path)}" value="${escapeHtml(val ?? "")}" placeholder="${escapeHtml(placeholder)}" />
+      </div>`;
+  }
+
   function sliderField(path, labelKey, val, min, max, step, unit = "", plusSign = false, descKey = "") {
     const { t, escapeHtml } = NP;
     const nVal = Number(val ?? min);
@@ -530,8 +549,8 @@
       ["home", "indoor_temp_s2", t("ent_indoor_s2"), systemsCount >= 2 || mapped("indoor_temp_s2")],
       ["home", "indoor_temp_s3", t("ent_indoor_s3"), systemsCount >= 3 || mapped("indoor_temp_s3")],
       ["home", "indoor_temp_s4", t("ent_indoor_s4"), systemsCount >= 4 || mapped("indoor_temp_s4")],
-      ["home", "extra_room_1", t("ent_extra_room_1"), true],
-      ["home", "extra_room_2", t("ent_extra_room_2"), true],
+      ["home", "extra_room_1", extraRoomEntityLabel("extra_room_1"), true],
+      ["home", "extra_room_2", extraRoomEntityLabel("extra_room_2"), true],
       ["home", "price_sensor", t("ent_price"), true],
       ["home", "house_power_sensor", t("ent_house_power"), true],
       [
@@ -1227,6 +1246,8 @@
           ["modern_rad", t("hp_emit_modern")],
           ["older_rad", t("hp_emit_older")],
         ]) +
+        textField("house_profile.extra_room_1_label", "lbl_hp_extra_room_1_label", hp.extra_room_1_label ?? "", "Övervåning") +
+        textField("house_profile.extra_room_2_label", "lbl_hp_extra_room_2_label", hp.extra_room_2_label ?? "", "Källare / Sovrum") +
         `</div><div class="slider-stack" style="margin-top: 12px;">` +
         sliderField("house_profile.heated_area_m2", "lbl_hp_area", hp.heated_area_m2 ?? 150, 40, 400, 10, " m²") +
         sliderField("house_profile.compressor_kw", "lbl_hp_cpr_kw", hp.compressor_kw ?? 1.8, 0.8, 6.0, 0.1, " kW") +
